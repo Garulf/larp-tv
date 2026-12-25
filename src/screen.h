@@ -18,13 +18,18 @@ public:
                            reinterpret_cast<void**>(&theirLend_), kStart, sizeof kStart);
     }
     static void show(uintptr_t entity, Shown shown) {
-        const uintptr_t borrower = borrowerOf(entity);
+        uintptr_t borrower = 0;
+        {
+            const TableHeld held;
+            borrower = borrowerOf(entity);
+        }
         std::lock_guard lock(mutex_);
         borrower_ = borrower;
         shown_ = shown;
     }
     static void stop() { borrower_ = 0; }
     static bool playsMovie(uintptr_t entity) {
+        const TableHeld held;
         const uintptr_t borrower = borrowerOf(entity);
         uint8_t flags = 0;
         return borrower && game::read(borrower + kFlags, flags) && (flags & kLent);
@@ -33,6 +38,17 @@ public:
 private:
     static constexpr size_t kLentImage = 0x40, kLentView = 0x50, kFlags = 0x6D;
     static constexpr uint8_t kLent = 0x40;
+
+    // The game's own lock on its table of borrowers. A thread that has it can take it again.
+    struct TableHeld {
+        TableHeld() { use(0x4B40); }
+        ~TableHeld() { use(0x4D9DAB0); }
+        TableHeld(const TableHeld&) = delete;
+        TableHeld& operator=(const TableHeld&) = delete;
+
+    private:
+        static void use(uint32_t function) { reinterpret_cast<void (*)(uintptr_t)>(game::at(function))(game::at(0x7663CC0)); }
+    };
 
     static uintptr_t borrowerOf(uintptr_t entity) {
         return reinterpret_cast<uintptr_t (*)(uintptr_t, uint32_t)>(game::at(0x54868D0))(entity, 0);
