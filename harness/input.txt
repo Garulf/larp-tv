@@ -1,0 +1,3 @@
+# Continue from the title screen; the extra press is for a second prompt
+i5s press A 150
+i12s press A 150
