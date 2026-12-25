@@ -33,7 +33,7 @@ Press **Page Up** in the game, or RB + d-pad left on a pad, to open the TV menu.
 | Delete or X on a channel | Take it off the list. |
 | Next video | Skip to the next upload. |
 | Volume | Left and right. The sound also fades as you walk away. On a TV with a remote, the remote's volume comes on top. |
-| Brightness | 1 to 8. The game lights the screen like any surface, so turn it up for a dark room. |
+| Brightness | 1 to 8. The game lights the screen like any surface, so turn it up for a dark room. A TV that is switched on shines by itself, and 3 looks like the game's own channels there. |
 | Place a TV where I'm looking | Puts a TV there. It is still there in your next session. |
 | Take this TV away | Only for a TV you placed. |
 

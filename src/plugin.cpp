@@ -100,6 +100,7 @@ public:
 private:
     static constexpr float kNear = 10, kForget = 60, kSameTv = 0.5f;
     static constexpr float kLitDims = 3;  // a TV that plays a movie shines by itself: brightness 3 looks like the game's channels
+    static constexpr float kOffNeeds = 3;  // the same TV switched off gives no light, in rooms that are mostly dim
     static constexpr uint64_t kLostMs = 3000, kSpinnerMs = 33, kLetGoMs = 150, kHeldTooLongMs = 2000;
 
     MenuModel model() const {
@@ -281,10 +282,15 @@ private:
         }
     }
 
+    float light() const {
+        if (screen_.isLit()) return float(brightness_) / kLitDims;
+        return float(brightness_) * (isRemotesTv() ? kOffNeeds : 1);
+    }
+
     template <typename Fill>
     void draw(Fill fill) {
         const auto began = std::chrono::steady_clock::now();
-        useLight(float(brightness_) / (screen_.isLit() ? kLitDims : 1));
+        useLight(light());
         if (picture_.drawNext(fill)) screen_.show(picture_.shown());
         msDrawing_ += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
     }
