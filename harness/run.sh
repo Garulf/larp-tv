@@ -42,9 +42,22 @@ take_pictures() {
     taken=$((taken + 1))
   done
 }
+# timed.txt is for the real build, which asks for no pictures: "<seconds after ready> <name>" a line.
+ready=0
+take_timed_pictures() {
+  local at name
+  [ -f "$test_dir/timed.txt" ] || return 1
+  grep -aq "\[tv\] ready" "$mods/ViceHook.log" 2>/dev/null || return 1
+  [ $ready -gt 0 ] || ready=$(date +%s)
+  read -r at name < <(sed -n "$((taken + 1))p" "$test_dir/timed.txt")
+  [ -n "$name" ] || return 0
+  [ $(($(date +%s) - ready)) -lt "$at" ] || { take_picture "$name.png"; taken=$((taken + 1)); }
+  return 1
+}
 sleep 15
 while systemctl --user is-active -q larp-tv-test; do
-  take_pictures
+  if take_timed_pictures; then say "stopped: pictures taken"; break; fi
+  [ -f "$test_dir/timed.txt" ] || take_pictures
   if grep -aq "\[tv\] RESULT" "$mods/ViceHook.log" 2>/dev/null; then sleep 4; say "stopped: test finished"; break; fi
   if [ $(($(date +%s) - began)) -gt 120 ] && ! grep -aq "\[tv\] ready" "$mods/ViceHook.log" 2>/dev/null; then
     take_picture stuck.png; sleep 2; say "stopped: the plugin did not start"; break

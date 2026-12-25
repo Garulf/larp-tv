@@ -11,6 +11,7 @@ for file in larp.exe d3dcompiler_47.dll controls.ini mods/ViceHook.dll; do
 done
 cp "$test_dir/larp-tv.asi" "$test_dir/tree/$release/mods/larp-tv.asi"
 rm -f "$test_dir/tree/$release/mods/larp-tv.ini"  # no TVs left from the last run
+[ ! -f "$test_dir/larp-tv.ini" ] || cp "$test_dir/larp-tv.ini" "$test_dir/tree/$release/mods/"
 ln -sfn "$HOME/projects/larp-main/target/shader-replace" "$test_dir/tree/target/shader-replace"
 python3 -I - "$HOME/Games/larp/play.sh" "$test_dir/play.sh" <<'PY'
 import sys

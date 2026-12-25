@@ -1,0 +1,6 @@
+# RB + d-pad left opens the TV menu, A takes its first channel, B closes it
+i95s down RIGHT_SHOULDER
+i95.4s press LEFT 200
+i96s up RIGHT_SHOULDER
+i105s press A 200
+i130s press B 200
