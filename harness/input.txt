@@ -1,3 +1,9 @@
-# Continue from the title screen; the extra press is for a second prompt
+# Continue from the title screen: a cold start shows it late, so A is pressed until it must have been seen
 i5s press A 150
 i12s press A 150
+i20s press A 150
+i28s press A 150
+i36s press A 150
+i44s press A 150
+i52s press A 150
+i60s press A 150
