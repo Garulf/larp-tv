@@ -7,7 +7,16 @@ from dataclasses import dataclass
 
 from .channels import Source
 
-FORMAT = "b[height<=720]/bv*[height<=720]+ba/b"
+# HLS first: YouTube often answers 403 to the plain addresses, and those take longer to start.
+FORMAT = "/".join(
+    [
+        "b[height<=720][protocol*=m3u8]",
+        "bv*[height<=720][protocol*=m3u8]+ba[protocol*=m3u8]",
+        "b[height<=720]",
+        "bv*[height<=720]+ba",
+        "b",
+    ]
+)
 UPLOADS = 30
 LOOKUP_SECONDS = 60
 
