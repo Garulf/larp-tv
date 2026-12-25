@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdarg>
 #include <cstring>
+#include <initializer_list>
 #include <vector>
 #include "natives.h"
 
@@ -111,37 +112,62 @@ inline float distance(const Vector3& a, const Vector3& b) {
     return __builtin_sqrtf(x * x + y * y + z * z);
 }
 
+struct PackedPosition {
+    float x, y, z;
+    int16_t cellX, cellY;
+};
+
+inline Vector3 unpack(const PackedPosition& packed) {
+    Vector3 at{};
+    at.x = packed.x + 32.0f * packed.cellX;
+    at.y = packed.y + 32.0f * packed.cellY;
+    at.z = packed.z;
+    return at;
+}
+
 inline bool describe(uintptr_t entity, Object& out) {
-    struct { float x, y, z; int16_t cellX, cellY; } packed;
+    PackedPosition packed;
     const uintptr_t archetype = pointerAt(entity + 0x20);
     float low[3], high[3];
     if (!archetype || !read(entity + 0x70, packed) || !read(archetype + 0x60, out.model) ||
         !read(archetype + 0x30, low) || !read(archetype + 0x40, high))
         return false;
     out.entity = entity;
-    out.position.x = packed.x + 32.0f * packed.cellX;
-    out.position.y = packed.y + 32.0f * packed.cellY;
-    out.position.z = packed.z;
+    out.position = unpack(packed);
     for (int i = 0; i < 3; ++i) out.size[i] = high[i] - low[i];
     return true;
 }
 
-// Live entities of the prop pools (4 dynamic objects, 12 static interior props) near a point.
-inline std::vector<Object> objectsNear(const Vector3& center, float radius) {
+// Live entities near a point, from the prop pools: 4 dynamic objects, 12 static interior props.
+// A pool holds tens of thousands, so it is read in blocks and only what is near is looked at closely.
+inline std::vector<Object> objectsNear(const Vector3& center, float radius, std::initializer_list<uint8_t> types = {4, 12}) {
+    constexpr uint32_t kBlock = 128;
     std::vector<Object> found;
-    for (uint8_t type : {4, 12}) {
+    for (uint8_t type : types) {
         const uintptr_t pool = pointerAt(at(0x0ABBE7C0) + 8 * type);
         uint32_t stride = 0, capacity = 0, liveMask = 0;
         if (!pool || !read(pool + 0x08, stride) || !read(pool + 0x0C, capacity) || !read(pool + 0x30, liveMask)) continue;
         const uintptr_t storage = pointerAt(pool), flags = pointerAt(pool + 0x28);
-        if (!storage || !flags || stride < 0x80 || !capacity || capacity > (1u << 17)) continue;
+        if (!storage || !flags || stride < 0x80 || stride > 0x4000 || !capacity || capacity > (1u << 17)) continue;
         std::vector<uint32_t> flag(capacity);
         if (!memRead(reinterpret_cast<const void*>(flags), flag.data(), capacity * sizeof(uint32_t))) continue;
-        for (uint32_t i = 0; i < capacity; ++i) {
-            Object object;
-            if ((liveMask & ~flag[i]) == 0 && describe(storage + uintptr_t(stride) * i, object) &&
-                distance(object.position, center) <= radius)
-                found.push_back(object);
+        const auto isLive = [&](uint32_t i) { return (liveMask & ~flag[i]) == 0; };
+        std::vector<uint8_t> block(size_t(stride) * kBlock);
+        for (uint32_t first = 0; first < capacity; first += kBlock) {
+            const uint32_t count = capacity - first < kBlock ? capacity - first : kBlock;
+            uint32_t live = 0;
+            for (uint32_t i = first; i < first + count; ++i) live += isLive(i);
+            if (!live) continue;
+            const uintptr_t from = storage + uintptr_t(stride) * first;
+            const bool whole = memRead(reinterpret_cast<const void*>(from), block.data(), size_t(stride) * count);
+            for (uint32_t i = 0; i < count; ++i) {
+                if (!isLive(first + i)) continue;
+                PackedPosition packed;
+                if (whole) memcpy(&packed, block.data() + size_t(stride) * i + 0x70, sizeof packed);
+                if (whole && distance(unpack(packed), center) > radius) continue;
+                Object object;
+                if (describe(from + uintptr_t(stride) * i, object) && distance(object.position, center) <= radius) found.push_back(object);
+            }
         }
     }
     return found;

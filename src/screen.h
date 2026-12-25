@@ -60,13 +60,13 @@ private:
 
 class Screen {
 public:
-    bool attach(const game::Object& tv) {
+    bool attach(const game::Object& tv, size_t material = game::kScreenShader) {
         tv_ = tv;
         group_ = game::shaderGroupOf(tv.entity);
         const auto shaders = group_ ? game::shadersOf(group_) : std::vector<uintptr_t>{};
         game::log("TV %llx: %zu materials", tv.model, shaders.size());
-        if (shaders.size() <= game::kScreenShader) return false;
-        shader_ = shaders[game::kScreenShader];
+        if (shaders.size() <= material) return false;
+        shader_ = shaders[material];
         const uintptr_t data = shader_ ? game::pointerAt(shader_ + 0x10) : 0;
         if (!data) return false;
         for (uint32_t sampler : game::kScreenSamplers) {
