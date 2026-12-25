@@ -76,7 +76,7 @@ class Decoder:
         try:
             self._process = subprocess.Popen(
                 ffmpeg_command(stream, start, picture_write, sound_write),
-                pass_fds=(picture_write, sound_write),
+                pass_fds=(picture_write, *([sound_write] if stream.audio else [])),
                 stdout=subprocess.DEVNULL,
                 stderr=self._errors,
             )
