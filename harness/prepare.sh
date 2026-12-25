@@ -4,11 +4,13 @@ set -euo pipefail
 test_dir=$HOME/Games/larp-tv
 release=target/x86_64-pc-windows-msvc/release
 mkdir -p "$test_dir/logs" "$test_dir/tree/$release/mods"
-[ -d "$test_dir/data" ] || cp -a "$HOME/Games/larp/data" "$test_dir/data"
+rm -rf "$HOME/Games/larp-tv/data"  # the copy the last run played on
+cp -a "$HOME/Games/larp/data" "$test_dir/data"
 for file in larp.exe d3dcompiler_47.dll controls.ini mods/ViceHook.dll; do
   cp --update --preserve=timestamps "$HOME/projects/larp-main/$release/$file" "$test_dir/tree/$release/$file"
 done
 cp "$test_dir/larp-tv.asi" "$test_dir/tree/$release/mods/larp-tv.asi"
+rm -f "$test_dir/tree/$release/mods/larp-tv.ini"  # no TVs left from the last run
 ln -sfn "$HOME/projects/larp-main/target/shader-replace" "$test_dir/tree/target/shader-replace"
 python3 -I - "$HOME/Games/larp/play.sh" "$test_dir/play.sh" <<'PY'
 import sys
@@ -19,7 +21,7 @@ screen = "gamescope --backend headless -W 2560 -H 1440 -w 2560 -h 1440 --"
 changes = [
     ("tree=${LARP_TREE:-$HOME/projects/larp-main}", "tree=$HOME/Games/larp-tv/tree"),
     ("unit=larp-game\n", "unit=larp-tv-test\n"),
-    ("--setenv=LARP_NO_MODS=0", '--setenv=PULSE_SINK=larp_tv_game --setenv=LARP_NO_MODS=0 --setenv=TV_SPIKE=1 '
+    ("--setenv=LARP_NO_MODS=0", '--setenv=PULSE_SINK=larp_tv_game --setenv=LARP_NO_MODS=0 '
      '--setenv=LARP_INPUT_SCRIPT="$(win "$HOME/Games/larp-tv/input.txt")"'),
     ('LARP_DATA_DIR="Z:$home/data"', 'LARP_DATA_DIR="Z:$HOME/Games/larp-tv/data"'),
     ("log=$home/logs/$stamp", "log=$HOME/Games/larp-tv/logs/$stamp"),

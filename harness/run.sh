@@ -17,7 +17,12 @@ done
 "$test_dir/prepare.sh" || exit 1
 rm -rf "$mods/ViceHook.log" "$test_dir/shots"; mkdir -p "$test_dir/shots"
 sink=$(pactl load-module module-null-sink sink_name=larp_tv_game rate=48000)
-trap 'systemctl --user stop larp-tv-test 2>/dev/null; pactl unload-module "$sink"' EXIT
+trap 'systemctl --user stop larp-tv-test 2>/dev/null; systemctl --user stop larp-tv-test-helper 2>/dev/null; kill $recorder 2>/dev/null; pactl unload-module "$sink"' EXIT
+rm -f "$test_dir/channels.txt" "$test_dir/sound.wav"
+systemd-run --user --quiet --collect --unit=larp-tv-test-helper --setenv=PATH="$PATH" --setenv=PYTHONUNBUFFERED=1 \
+  --working-directory="$test_dir/helper" -p StandardOutput=append:"$test_dir/helper.log" -p StandardError=append:"$test_dir/helper.log" \
+  python3 -m larp_tv --channels "$test_dir/channels.txt"
+parecord -d larp_tv_game.monitor --rate=48000 --channels=2 --file-format=wav "$test_dir/sound.wav" & recorder=$!
 say "starting"
 "$test_dir/play.sh"
 began=$(date +%s)

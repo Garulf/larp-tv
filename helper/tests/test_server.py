@@ -1,0 +1,129 @@
+import socket
+import threading
+
+import pytest
+from conftest import answer
+
+from larp_tv.channels import ChannelFile
+from larp_tv.decoder import PICTURE_BYTES, SILENCE, SOUND_BYTES
+from larp_tv.server import HEADER, LIST, STATUS, TICK, serve
+
+BASE = "https://www.youtube.com/@xyz"
+
+
+class Viewer:
+    def __init__(self, address, hello=b"larp-tv 1\n"):
+        self.socket = socket.create_connection(address, timeout=20)
+        self.stream = self.socket.makefile("rb")
+        self.socket.sendall(hello)
+
+    def say(self, line):
+        self.socket.sendall(line.encode() + b"\n")
+
+    def hear(self, wanted, generation=None):
+        while True:
+            kind, heard, length = HEADER.unpack(self.stream.read(HEADER.size))
+            content = self.stream.read(length)
+            if kind == wanted and generation in (None, heard):
+                return content
+
+
+@pytest.fixture
+def station(tmp_path, youtube):
+    listeners = []
+
+    def start(answers, channels="X = @xyz\n"):
+        path = tmp_path / "channels.txt"
+        path.write_text(channels)
+        listener = socket.create_server(("127.0.0.1", 0))
+        listeners.append(listener)
+        threading.Thread(target=serve, args=(listener, ChannelFile(path), youtube(answers)), daemon=True).start()
+        return listener.getsockname()
+
+    yield start
+    for listener in listeners:
+        listener.shutdown(socket.SHUT_RDWR)
+        listener.close()
+
+
+def color(tick):
+    middle = SOUND_BYTES + PICTURE_BYTES // 2 + 640 * 4
+    return tuple(value > 128 for value in tick[middle : middle + 3])
+
+
+RED, BLUE, GREEN = (True, False, False), (False, False, True), (False, True, False)
+
+
+def test_a_live_channel_plays_picture_and_sound(station, clips):
+    viewer = Viewer(station({f"{BASE}/live": answer(clips["red"], "On air", live=True)}))
+    viewer.say("list")
+    assert viewer.hear(LIST) == f"{BASE}\tX".encode()
+    viewer.say(f"tune 1 {BASE}")
+    ticks = [viewer.hear(TICK, 1) for _ in range(30)]
+    assert {len(tick) for tick in ticks} == {SOUND_BYTES + PICTURE_BYTES}
+    assert color(ticks[0]) == RED
+    assert ticks[5][:SOUND_BYTES] != SILENCE
+    assert ticks[0][SOUND_BYTES : SOUND_BYTES + 3] == b"\0\0\0"  # a 4:3 picture has black sides
+
+
+def test_uploads_follow_each_other_and_can_be_skipped(station, clips):
+    uploads = {"entries": [{"id": "red", "title": "Red", "duration": 1}, {"id": "blue", "title": "Blue", "duration": 1}]}
+    watch = "https://www.youtube.com/watch?v="
+    viewer = Viewer(
+        station(
+            {
+                f"{BASE}/videos": uploads,
+                f"{watch}red": answer(clips["red"], "Red"),
+                f"{watch}blue": answer(clips["blue"], "Blue"),
+            }
+        )
+    )
+    viewer.say(f"tune 7 {BASE}")
+    seen = [color(viewer.hear(TICK, 7))]
+    while len(seen) < 3:
+        now = color(viewer.hear(TICK, 7))
+        if now != seen[-1]:
+            seen.append(now)
+    assert seen in ([RED, BLUE, RED], [BLUE, RED, BLUE])
+    viewer.say("next 7")
+    while color(viewer.hear(TICK, 7)) == seen[-1]:
+        pass
+
+
+def test_flipping_ends_the_old_channel(station, clips):
+    other = "https://www.youtube.com/watch?v=aaaaaaaaaaa"
+    answers = {f"{BASE}/live": answer(clips["red"], "On air", live=True), other: answer(clips["mute"], "Mute", sound=False)}
+    viewer = Viewer(station(answers, f"X = @xyz\nY = {other}\n"))
+    viewer.say(f"tune 1 {BASE}")
+    viewer.hear(TICK, 1)
+    viewer.say(f"tune 2 {other}")
+    tick = viewer.hear(TICK, 2)
+    assert color(tick) == GREEN
+    assert tick[:SOUND_BYTES] == SILENCE
+
+
+def test_add_and_remove(station):
+    added = "https://www.youtube.com/@new"
+    viewer = Viewer(station({added: {"channel": "New\tone", "title": "New - Videos"}}))
+    viewer.say("add @new")
+    assert viewer.hear(LIST) == f"{BASE}\tX\n{added}\tNew one".encode()
+    viewer.say(f"remove {BASE}")
+    assert viewer.hear(LIST) == f"{added}\tNew one".encode()
+    viewer.say("add @gone")
+    assert viewer.hear(STATUS).startswith(b"Looking")
+    assert viewer.hear(STATUS).startswith(b"Could not add @gone")
+
+
+def test_a_channel_with_nothing_says_so(station):
+    viewer = Viewer(station({}))
+    viewer.say(f"tune 1 {BASE}")
+    assert viewer.hear(STATUS) == b"Tuning in..."
+    assert viewer.hear(STATUS).startswith(b"Off the air")
+
+
+def test_strangers_are_hung_up_on(station):
+    viewer = Viewer(station({}), b"POST / HTTP/1.1\nadd @evil\nlist\n")
+    try:
+        assert viewer.stream.read() == b""
+    except ConnectionResetError:
+        pass

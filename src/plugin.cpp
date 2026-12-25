@@ -1,207 +1,293 @@
-// Throwaway spike: a moving test pattern on TVs. TV_SPIKE=1 makes it place a TV of its own, then visit
-// places that have one, and log a line for each picture run.sh should take; without it nothing happens.
+// YouTube channels on the game's TVs. The helper (helper/larp_tv) fetches them; this shows and plays what it sends.
+#include "link.h"
+#include <xinput.h>
+#include <utility>
+#include "menu.h"
+#include "placed.h"
 #include "screen.h"
+#include "speaker.h"
 
-struct Place {
-    const char* name;
-    Vector3 at;
-};
-static const Place kPlaces[] = {
-    {"hotel", {2001.47f, 1588.82f, 25.72f}},   {"watson", {-2202.06f, -5238.58f, 3.50f}},
-    {"houseboat", {-785.47f, -1984.69f, 1.31f}}, {"bigday", {-2787.20f, 4519.99f, 24.24f}},
-    {"sunrise", {-947.42f, -930.32f, 3.20f}},
-};
-constexpr uint32_t kGlassA = 0x2F4646CF, kGlassB = 0x150EE289;
+static HMODULE module_;
+static std::vector<Key> pressed;  // since the last frame; the handler and the script share a thread
 
-static void drawPattern(uint8_t* pixels, uint32_t pitch, uint32_t frame) {
-    static const uint32_t bars[] = {0xFFFFFFFF, 0xFF00FFFF, 0xFFFFFF00, 0xFF00FF00, 0xFFFF00FF, 0xFF0000FF, 0xFFFF0000, 0xFF202020};
-    const uint32_t boxX = frame * 8 % (Picture::kWidth - 160), shift = frame * 4;
-    std::vector<uint32_t> row(Picture::kWidth);
-    for (uint32_t y = 0; y < Picture::kHeight; ++y) {
-        for (uint32_t x = 0; x < Picture::kWidth; ++x) {
-            const bool box = y >= 280 && y < 440 && x >= boxX && x < boxX + 160;
-            row[x] = box ? 0xFF000000 : bars[((x + shift) / 160) % 8];
-        }
-        memcpy(pixels + size_t(pitch) * y, row.data(), Picture::kWidth * 4);
-    }
-}
-
-static uint32_t joaat(const char* text) {
-    uint32_t h = 0;
-    for (; *text; ++text) {
-        h += uint8_t(*text >= 'A' && *text <= 'Z' ? *text + 32 : *text);
-        h += h << 10;
-        h ^= h >> 6;
-    }
-    h += h << 3;
-    h ^= h >> 11;
-    return h + (h << 15);
-}
-
-static void waitForPlayer() {
-    int steady = 0;
-    while (steady < 16) {
-        const Ped me = PLAYER::PLAYER_PED_ID();
-        const Vector3 p = me.valid() ? ENTITY::GET_ENTITY_COORDS(me, TRUE) : Vector3{};
-        const bool playing = me.valid() && (p.x != 0 || p.y != 0) && !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && CAM::IS_SCREEN_FADED_IN();
-        steady = playing ? steady + 1 : 0;
-        scriptWait(500);
-    }
-}
-
-static bool isUpright(const game::Object& object) {
-    float up[3] = {};
-    return game::read(object.entity + 0x60, up) && up[2] > 0.9f;
-}
-
-// The two TV models we know, or one built like them: seven materials with the screen glass sixth.
-static bool isTv(const game::Object& object) {
-    if (object.model == game::kSafehouseTv || object.model == game::kHotelTv) return true;
-    const float width = object.size[0] > object.size[1] ? object.size[0] : object.size[1];
-    if (width < 0.35f || width > 3.0f || object.size[2] < 0.25f || object.size[2] > 2.0f) return false;
-    const uintptr_t group = game::shaderGroupOf(object.entity);
-    const auto shaders = group ? game::shadersOf(group) : std::vector<uintptr_t>{};
-    uint16_t slot;
-    return shaders.size() == 7 && (game::samplerSlot(shaders[5], kGlassA, slot) || game::samplerSlot(shaders[5], kGlassB, slot));
-}
-
-static bool findTv(const Vector3& center, float radius, game::Object& tv) {
-    bool found = false;
-    for (const auto& object : game::objectsNear(center, radius)) {
-        if (!isTv(object)) continue;
-        const bool upright = isUpright(object);
-        game::log("TV %016llx at %.2f %.2f %.2f, %.2f x %.2f x %.2f m, %.1f m away%s", object.model, object.position.x,
-                  object.position.y, object.position.z, object.size[0], object.size[1], object.size[2],
-                  game::distance(object.position, center), upright ? "" : ", not upright");
-        if (upright && (!found || game::distance(object.position, center) < game::distance(tv.position, center))) {
-            tv = object;
-            found = true;
-        }
-    }
-    return found;
-}
-
-// Films a TV from its front (the back of the model's forward axis) or from behind.
-class Camera {
+class Television {
 public:
-    Camera(const game::Object& tv, bool front) {
-        float forward[3] = {};
-        game::read(tv.entity + 0x50, forward);
-        const float side = front ? -1.6f : 1.6f;
-        Vector3 target = tv.position, from = tv.position;
-        target.z += tv.size[2] / 2;
-        from.x += forward[0] * side;
-        from.y += forward[1] * side;
-        from.z = target.z + 0.1f;
-        id_ = CAM::CREATE_CAMERA_WITH_PARAMS(joaat("DEFAULT_SCRIPTED_CAMERA"), from, Vector3{}, 50.0f, TRUE, 2);
-        CAM::POINT_CAM_AT_COORD(id_, target);
-        CAM::RENDER_SCRIPT_CAMS(TRUE, FALSE, 0, TRUE, FALSE, 0);
+    Television()
+        : key_(configGetInt("", "key", VK_PRIOR)),
+          padOpens_(configGetBool("", "pad", TRUE)),
+          volume_(std::clamp(configGetInt("", "volume", 70), 0, 100)),
+          range_(std::clamp(configGetFloat("", "range", 25.0f), 2.0f, 200.0f)),
+          link_(queue_, uint16_t(configGetInt("", "port", 47610))),
+          speaker_(queue_) {
+        placed_.load();
+        inputClaim(module_, "larp-tv", &key_, 1, "TV menu");
     }
-    ~Camera() {
-        CAM::RENDER_SCRIPT_CAMS(FALSE, FALSE, 0, TRUE, FALSE, 0);
-        CAM::DESTROY_CAM(id_, FALSE);
+
+    void frame() {
+        speaker_.gameIsRunning();
+        const Vector3 player = world::player();
+        placed_.update(player);
+        for (const Key& key : std::exchange(pressed, {})) press(key);
+        if (watching()) watch();
+        if (menu_.isOpen()) {
+            menu_.update(model());
+            menu_.draw();
+            holdGamePad(module_, "larp-tv", XINPUT_GAMEPAD_X);
+        } else if (padOpens_ && keyIsDown(VK_GAMEPAD_RIGHT_SHOULDER)) {
+            holdGamePad(module_, "larp-tv", XINPUT_GAMEPAD_DPAD_LEFT);
+        }
     }
-    Camera(const Camera&) = delete;
-    Camera& operator=(const Camera&) = delete;
+
+    // Puts the game back as it was, without waiting: ViceHook is about to unload the plugin.
+    void leave() {
+        if (watching()) turnOff();
+        placed_.takeAll();
+    }
+
+    bool watching() const { return !url_.empty(); }
+    const Link& link() const { return link_; }
+    const Speaker& speaker() const { return speaker_; }
+    const game::Object& tv() const { return tv_; }
+    uint32_t picturesShown() const { return picturesShown_; }
+    double msPerPicture() const { return picturesShown_ ? msDrawing_ / picturesShown_ : 0; }
 
 private:
-    int id_ = 0;
+    static constexpr float kNear = 10, kForget = 60;
+    static constexpr uint64_t kLostMs = 3000, kSnowMs = 50;
+
+    MenuModel model() const {
+        std::string status = link_.connected() ? link_.status() : "The TV helper is not running";
+        return {link_.channels(), url_, std::move(status), tvNear_, tvNear_ && placed_.isOneOfOurs(tv_.position), volume_};
+    }
+
+    void press(const Key& key) {
+        const bool padCombo = padOpens_ && key.code == VK_GAMEPAD_DPAD_LEFT && keyIsDown(VK_GAMEPAD_RIGHT_SHOULDER);
+        if (key.code == DWORD(key_) || padCombo) return menu_.isOpen() ? closeMenu() : openMenu();
+        if (!menu_.isOpen() || !inputOwnerIsTop(owner_)) return;
+        menu_.update(model());
+        const Choice choice = menu_.press(key);
+        switch (choice.act) {
+            case Act::None: break;
+            case Act::Watch: tune(choice.text); break;
+            case Act::Remove: link_.say("remove " + choice.text); break;
+            case Act::Add: link_.say("add " + choice.text); break;
+            case Act::Skip: link_.say("next " + std::to_string(generation_)); break;
+            case Act::Off: turnOff(); break;
+            case Act::Quieter: setVolume(volume_ - 5); break;
+            case Act::Louder: setVolume(volume_ + 5); break;
+            case Act::Place: placeTv(); break;
+            case Act::TakeAway: takeTvAway(); break;
+            case Act::Close: closeMenu(); break;
+        }
+    }
+
+    void openMenu() {
+        menu_.open();
+        owner_ = inputOwnerPush(module_, "larp-tv", VH_BLOCK_KEYBOARD | VH_BLOCK_PAD_NAV);
+        link_.say("list");  // the file may have been edited by hand
+        if (!watching()) tvNear_ = world::nearestTv(world::player(), kNear, tv_);
+    }
+    void closeMenu() {
+        menu_.close();
+        inputOwnerPop(owner_);
+    }
+
+    void setVolume(int volume) {
+        volume_ = std::clamp(volume, 0, 100);
+        configSet("", "volume", std::to_string(volume_).c_str());
+    }
+
+    bool placeTv() {
+        Vector3 at;
+        if (!placed_.place(at)) {
+            link_.setStatus("The game placed no TV here");
+            return false;
+        }
+        if (watching()) turnOff();
+        scriptWait(500);  // its materials load
+        tvNear_ = world::nearestTv(at, 1.0f, tv_);
+        link_.setStatus(tvNear_ ? "Placed a TV" : "The placed TV was not found");
+        return tvNear_;
+    }
+
+    void takeTvAway() {
+        const Vector3 at = tv_.position;
+        if (watching()) turnOff();
+        placed_.remove(at);
+        tvNear_ = false;
+        link_.setStatus("");
+    }
+
+    void tune(const std::string& url) {
+        if (!link_.connected()) return;
+        if (!watching()) {
+            tvNear_ = world::nearestTv(world::player(), kNear, tv_);
+            if (!tvNear_ && !placeTv()) return;
+            if (!picture_.isMade() && !picture_.create()) return link_.setStatus("The game made no picture for the TV");
+            if (!screen_.attach(tv_)) {
+                screen_.detach();
+                return link_.setStatus("This TV can't be used");
+            }
+        }
+        url_ = url;
+        lastDrawn_ = nullptr;
+        queue_.retune(++generation_);
+        link_.say("tune " + std::to_string(generation_) + " " + url);
+        game::log("tuned to %s", url.c_str());
+    }
+
+    void turnOff() {
+        screen_.detach();
+        url_.clear();
+        queue_.retune(++generation_);
+        link_.say("stop " + std::to_string(generation_));
+        link_.setStatus("");
+        speaker_.setVolume(0);
+    }
+
+    void watch() {
+        const float away = game::distance(world::cameraAt(), tv_.position);
+        speaker_.setVolume(volume_ / 100.0f * ticks::loudness(away, range_));
+        if (!link_.connected() || away > kForget) return turnOff();
+        if (!screen_.alive() && !findAgain()) return;
+        const ticks::TickPtr tick = speaker_.heard();
+        if (tick && tick.get() != lastDrawn_) {
+            lastDrawn_ = tick.get();
+            draw([&](uint8_t* pixels, uint32_t pitch) {
+                for (uint32_t y = 0; y < ticks::kHeight; ++y)
+                    memcpy(pixels + size_t(pitch) * y, tick->picture.data() + size_t(ticks::kWidth) * 4 * y, ticks::kWidth * 4);
+            });
+            ++picturesShown_;
+        } else if (!tick && !lastDrawn_ && GetTickCount64() >= nextSnow_) {
+            nextSnow_ = GetTickCount64() + kSnowMs;
+            draw([&](uint8_t* pixels, uint32_t pitch) { drawSnow(pixels, pitch); });
+        }
+    }
+
+    template <typename Fill>
+    void draw(Fill fill) {
+        const auto began = std::chrono::steady_clock::now();
+        if (picture_.drawNext(fill)) screen_.show(picture_.shown());
+        msDrawing_ += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+    }
+
+    // The TV's object can be made anew when its room loads again.
+    bool findAgain() {
+        const uint64_t now = GetTickCount64();
+        if (!lostAt_) {
+            lostAt_ = now;
+            screen_.detach();
+        }
+        if (now >= nextSearch_) {
+            nextSearch_ = now + 500;
+            game::Object found;
+            if (world::nearestTv(tv_.position, 0.5f, found) && screen_.attach(found)) {
+                tv_ = found;
+                lostAt_ = 0;
+                return true;
+            }
+            screen_.detach();
+        }
+        if (now - lostAt_ > kLostMs) {
+            lostAt_ = 0;
+            tvNear_ = false;
+            turnOff();
+        }
+        return false;
+    }
+
+    void drawSnow(uint8_t* pixels, uint32_t pitch) {
+        std::array<uint32_t, ticks::kWidth> row;
+        for (uint32_t y = 0; y < ticks::kHeight; ++y) {
+            if (y % 4 == 0)
+                for (uint32_t x = 0; x < ticks::kWidth; ++x) {
+                    if (x % 4 == 0) noise_ = noise_ * 1664525 + 1013904223;
+                    row[x] = 0xFF000000 | (noise_ >> 25) * 0x010101;
+                }
+            memcpy(pixels + size_t(pitch) * y, row.data(), sizeof row);
+        }
+    }
+
+    const int key_;
+    const bool padOpens_;
+    int volume_;
+    const float range_;
+    ticks::Queue queue_{14};
+    Link link_;
+    Speaker speaker_;
+    PlacedTvs placed_;
+    Picture picture_;
+    Screen screen_;
+    Menu menu_;
+    game::Object tv_;
+    std::string url_;
+    bool tvNear_ = false;
+    int owner_ = 0;
+    uint32_t generation_ = 0, noise_ = 1, picturesShown_ = 0;
+    double msDrawing_ = 0;
+    const ticks::Tick* lastDrawn_ = nullptr;
+    uint64_t nextSnow_ = 0, nextSearch_ = 0, lostAt_ = 0;
 };
 
-// run.sh takes the picture when it reads this line.
-static void shot(const char* place, const char* what) { game::log("picture tv-%s-%s.png", place, what); }
+static std::unique_ptr<Television> television;
 
-static void play(Picture& picture, const Screen& screen, uint32_t frames, const char* place, const char* what) {
-    LARGE_INTEGER rate, start, end;
-    QueryPerformanceFrequency(&rate);
-    int64_t spent = 0;
-    uint32_t drawn = 0;
-    for (uint32_t frame = 0; frame < frames; ++frame) {
-        if (!screen.alive()) return game::log("the TV is gone after %u frames", frame);
-        QueryPerformanceCounter(&start);
-        const bool ok = picture.drawNext([&](uint8_t* pixels, uint32_t pitch) { drawPattern(pixels, pitch, frame); });
-        QueryPerformanceCounter(&end);
-        spent += end.QuadPart - start.QuadPart;
-        drawn += ok;
-        screen.show(picture.shown());
-        if (frame == frames / 2) shot(place, what);
-        scriptWait(33);
-    }
-    game::log("%s %s: %u of %u frames drawn, %.2f ms each", place, what, drawn, frames, 1000.0 * spent / rate.QuadPart / frames);
+#ifdef TV_SELFTEST
+#include "selftest.h"
+#endif
+
+static std::string clipboard() {
+    std::string text;
+    if (!OpenClipboard(nullptr)) return text;
+    if (const HANDLE data = GetClipboardData(CF_UNICODETEXT))
+        if (const auto* wide = static_cast<const wchar_t*>(GlobalLock(data))) {
+            char utf8[1024] = {};
+            if (WideCharToMultiByte(CP_UTF8, 0, wide, -1, utf8, sizeof utf8, nullptr, nullptr)) text = utf8;
+            GlobalUnlock(data);
+        }
+    CloseClipboard();
+    return text;
 }
 
-static void film(Picture& picture, const game::Object& tv, const char* place) {
-    Screen screen;
-    if (!screen.attach(tv)) {
-        game::log("%s: no screen material we know", place);
-        return screen.detach();
-    }
-    {
-        const Camera front(tv, true);
-        scriptWait(4000);
-        shot(place, "before");
-        scriptWait(1500);
-        play(picture, screen, 120, place, "front");
-        if (screen.alive()) screen.restore();
-        scriptWait(1000);
-        shot(place, "restored");
-        scriptWait(1500);
-    }
-    {
-        const Camera back(tv, false);
-        play(picture, screen, 90, place, "back");
-    }
-    screen.detach();
+static void onKey(DWORD key, WORD, BYTE, BOOL, BOOL, BOOL, BOOL isUp) {
+    if (isUp || pressed.size() > 64) return;
+    char text[16] = {};
+    keyToText(key, text, sizeof text);
+    pressed.push_back({key, key == 'V' && keyIsDown(VK_CONTROL) ? clipboard() : text});
 }
 
-static void filmOurOwn(Picture& picture, const Vector3& player) {
-    Vector3 at = player;
-    at.z += 4.0f;
-    Object placed;
-    if (!spawnObject(game::kSafehouseTv, at, &placed)) return game::log("own: the game placed no TV");
-    ENTITY::FREEZE_ENTITY_POSITION(placed, TRUE);
-    ENTITY::SET_ENTITY_COORDS_NO_OFFSET(placed, at, FALSE, FALSE, FALSE, 0.0f);
-    scriptWait(1500);
-    game::Object tv;
-    if (findTv(at, 6.0f, tv)) film(picture, tv, "own");
-    else game::log("own: the placed TV was not found");
-    ENTITY::DELETE_ENTITY(reinterpret_cast<Any>(&placed));
-}
-
-static void visit(Picture& picture, const Ped& me, const Place& place) {
-    ENTITY::SET_ENTITY_COORDS_NO_OFFSET(me, place.at, FALSE, FALSE, FALSE, 0.0f);
-    game::Object tv;
-    for (int second = 0; second < 9; ++second) {
-        scriptWait(1000);
-        if (second >= 4 && findTv(place.at, 15.0f, tv)) return film(picture, tv, place.name);
-    }
-    game::log("%s: no upright TV", place.name);
+static void onUnload() {
+    keyboardHandlerUnregister(onKey);
+    if (television) television->leave();
+    television.reset();
 }
 
 static void scriptMain() {
-    char on[8] = {};
-    if (!GetEnvironmentVariableA("TV_SPIKE", on, sizeof on) || on[0] != '1') return;
     if (!game::buildIsKnown()) return;
-    game::log("ready, waiting for the player");
-    waitForPlayer();
-
-    const Ped me = PLAYER::PLAYER_PED_ID();
-    const Vector3 home = ENTITY::GET_ENTITY_COORDS(me, TRUE);
-    game::log("player at %.1f %.1f %.1f", home.x, home.y, home.z);
-    Picture picture;
-    if (!picture.create()) return game::log("RESULT the game made no textures");
-    ENTITY::FREEZE_ENTITY_POSITION(me, TRUE);
-    filmOurOwn(picture, home);
-    for (const Place& place : kPlaces) visit(picture, me, place);
-    ENTITY::SET_ENTITY_COORDS_NO_OFFSET(me, home, FALSE, FALSE, FALSE, 0.0f);
-    ENTITY::FREEZE_ENTITY_POSITION(me, FALSE);
-    scriptWait(2000);
-    picture.release();
-    game::log("RESULT done, textures released");
+    for (int steady = 0; steady < 16; steady = world::isPlaying() ? steady + 1 : 0) scriptWait(500);
+    television = std::make_unique<Television>();
+    keyboardHandlerRegister(onKey);
+    game::log("ready");
+    while (true) {
+        scriptWait(0);
+        if (!world::isPlaying()) {
+            pressed.clear();
+            continue;
+        }
+#ifdef TV_SELFTEST
+        selftest::step(*television);
+        selftest::frame(*television);
+#else
+        television->frame();
+#endif
+    }
 }
 
 BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
-    if (reason == DLL_PROCESS_ATTACH) scriptRegister(module, scriptMain);
+    if (reason == DLL_PROCESS_ATTACH) {
+        module_ = module;
+        unloadHandlerRegister(module, onUnload);
+        scriptRegister(module, scriptMain);
+    }
     if (reason == DLL_PROCESS_DETACH) scriptUnregister(module);
     return TRUE;
 }

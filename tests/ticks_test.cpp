@@ -1,0 +1,128 @@
+#include "../src/ticks.h"
+#include <cstdio>
+#include <cstdlib>
+#include <thread>
+
+#define CHECK(what) \
+    do { if (!(what)) { std::printf("%s:%d: %s\n", __FILE__, __LINE__, #what); std::exit(1); } } while (0)
+
+using namespace ticks;
+
+struct Wire {
+    std::vector<uint8_t> bytes;
+    size_t at = 0;
+
+    void message(char kind, uint32_t generation, const std::vector<uint8_t>& content) {
+        const Header header{{kind, 0, 0, 0}, generation, uint32_t(content.size())};
+        const auto* raw = reinterpret_cast<const uint8_t*>(&header);
+        bytes.insert(bytes.end(), raw, raw + sizeof header);
+        bytes.insert(bytes.end(), content.begin(), content.end());
+    }
+    void tick(uint32_t generation, uint8_t value) {
+        message('T', generation, std::vector<uint8_t>(kSoundBytes + kPictureBytes, value));
+    }
+    bool read(void* out, size_t size) {
+        if (at + size > bytes.size()) return false;
+        std::memcpy(out, bytes.data() + at, size);
+        at += size;
+        return true;
+    }
+};
+
+static bool receiveOne(Queue& queue, Wire& wire, std::string* heard = nullptr) {
+    return receive(queue, [&](void* out, size_t size) { return wire.read(out, size); },
+                   [&](char kind, uint32_t, std::string text) { if (heard) *heard = kind + text; });
+}
+
+static void ticksArriveInOrderAndOldOnesAreSkipped() {
+    Queue queue(4);
+    queue.retune(2);
+    Wire wire;
+    wire.tick(1, 9);
+    wire.message('S', 2, {'h', 'i'});
+    wire.tick(2, 5);
+    wire.tick(2, 6);
+    std::string heard;
+    for (int i = 0; i < 4; ++i) CHECK(receiveOne(queue, wire, &heard));
+    CHECK(heard == "Shi");
+    CHECK(queue.size() == 2);
+    const TickPtr first = queue.pop();
+    CHECK(first->picture.back() == 5 && first->sound[0] == 0x0505);
+    CHECK(queue.pop()->picture.front() == 6);
+    CHECK(!queue.pop());
+    CHECK(!receiveOne(queue, wire));
+}
+
+static void brokenMessagesEndTheConnection() {
+    Queue queue(1);
+    Wire wire;
+    wire.message('T', 0, {1, 2, 3});
+    CHECK(!receiveOne(queue, wire));
+    Wire cut;
+    cut.tick(0, 1);
+    cut.bytes.pop_back();
+    CHECK(!receiveOne(queue, cut));
+    CHECK(queue.empty(0));
+}
+
+static void aFullQueueWaitsUntilATickIsLetGo() {
+    Queue queue(1);
+    queue.push(queue.empty(0));
+    TickPtr held = queue.pop();
+    std::thread viewer([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        held.reset();
+    });
+    CHECK(queue.empty(0));
+    viewer.join();
+}
+
+static void flippingOrClosingWakesTheReader() {
+    Queue queue(1);
+    auto out = queue.empty(0);
+    std::thread flip([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        queue.retune(1);
+    });
+    CHECK(!queue.empty(0));
+    flip.join();
+    queue.push(std::move(out));
+    CHECK(queue.size() == 0);
+    auto again = queue.empty(1);
+    CHECK(again);
+    queue.close();
+    CHECK(!queue.empty(1));
+}
+
+static void aTickMayOutliveTheQueue() {
+    TickPtr shown;
+    {
+        Queue queue(2);
+        queue.push(queue.empty(0));
+        shown = queue.pop();
+    }
+    shown->picture[0] = 1;
+}
+
+static void soundFadesWithDistance() {
+    CHECK(loudness(1, 20) == 1);
+    CHECK(loudness(5, 20) > loudness(10, 20) && loudness(10, 20) > 0);
+    CHECK(loudness(20, 20) == 0 && loudness(50, 20) == 0 && loudness(0.0f / 0.0f, 20) == 0);
+}
+
+static void channelsAreRead() {
+    const auto channels = parseChannels("u1\tOne\nbroken\nu2\tTwo words");
+    CHECK(channels.size() == 2 && channels[0].url == "u1" && channels[1].name == "Two words");
+    CHECK(parseChannels("").empty());
+}
+
+int main() {
+    ticksArriveInOrderAndOldOnesAreSkipped();
+    brokenMessagesEndTheConnection();
+    aFullQueueWaitsUntilATickIsLetGo();
+    flippingOrClosingWakesTheReader();
+    aTickMayOutliveTheQueue();
+    soundFadesWithDistance();
+    channelsAreRead();
+    std::puts("ticks: 7 tests passed");
+}

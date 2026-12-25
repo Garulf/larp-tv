@@ -1,0 +1,74 @@
+// Test build only (build.sh --selftest): plays a script of key presses through the real menu and asks run.sh for
+// a picture at each step.
+#pragma once
+
+namespace selftest {
+
+inline void shot(const char* name) { game::log("picture tv-%s.png", name); }
+
+inline void key(DWORD code, const char* text = "") { pressed.push_back({code, text}); }
+
+inline void type(const char* text) {
+    for (; *text; ++text) key(0xFFFF, std::string(1, *text).c_str());
+}
+
+struct Cost {
+    double total = 0, most = 0;
+    int frames = 0;
+};
+inline Cost cost;
+
+inline void frame(Television& tv) {
+    const auto began = std::chrono::steady_clock::now();
+    tv.frame();
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+    cost.total += ms;
+    cost.most = std::max(cost.most, ms);
+    ++cost.frames;
+}
+
+inline void report(const Television& tv, const char* what) {
+    const auto tick = tv.speaker().heard();
+    int loudest = 0;
+    if (tick)
+        for (const int16_t sample : tick->sound) loudest = std::max(loudest, std::abs(int(sample)));
+    game::log("%s: watching %d, %u pictures, %.2f ms each, %u gaps, device %d, tick %d, loudest %d, %zu channels, status '%s'", what,
+              tv.watching(), tv.picturesShown(), tv.msPerPicture(), tv.speaker().gaps(), tv.speaker().hasDevice(), tick != nullptr,
+              loudest, tv.link().channels().size(), tv.link().status().c_str());
+    game::log("%s: %d frames, plugin takes %.2f ms each, at most %.2f", what, cost.frames, cost.total / std::max(cost.frames, 1), cost.most);
+    cost = {};
+}
+
+struct Step {
+    float at;  // seconds after play began
+    void (*run)(const Television&);
+};
+
+static const Step kSteps[] = {
+    {3, [](const Television& tv) { report(tv, "start"); key(VK_PRIOR); }},
+    {4, [](const Television&) { shot("menu"); }},
+    {6, [](const Television&) { key(VK_RETURN); }},  // the first channel; there is no TV, so it places one
+    {8, [](const Television& tv) { report(tv, "tuning"); shot("tuning"); }},
+    {22, [](const Television& tv) { report(tv, "live"); shot("live"); }},
+    {32, [](const Television& tv) { report(tv, "live 10 s later"); shot("live-later"); }},
+    {33, [](const Television&) { key(VK_DOWN); key(VK_RETURN); }},
+    {48, [](const Television& tv) { report(tv, "second channel"); shot("second"); }},
+    {49, [](const Television&) { key(VK_DOWN); key(VK_RETURN); type("@veritasium"); }},
+    {50, [](const Television&) { shot("typing"); }},
+    {52, [](const Television&) { key(VK_RETURN); }},
+    {62, [](const Television& tv) { report(tv, "added"); shot("added"); key(VK_RETURN); }},
+    {78, [](const Television& tv) { report(tv, "third channel"); shot("third"); key(VK_ESCAPE); }},
+    {81, [](const Television&) { shot("closed"); }},
+    {83, [](const Television&) { key(VK_PRIOR); }},
+    {84, [](const Television& tv) { key(VK_DOWN); key(VK_DOWN); key(VK_DOWN); key(VK_RETURN); report(tv, "before off"); }},
+    {87, [](const Television& tv) { report(tv, "off"); shot("off"); }},
+    {90, [](const Television&) { game::log("RESULT done"); }},
+};
+
+inline void step(const Television& tv) {
+    static const uint64_t began = GetTickCount64();
+    static size_t next = 0;
+    if (next < std::size(kSteps) && GetTickCount64() - began >= uint64_t(kSteps[next].at * 1000)) kSteps[next++].run(tv);
+}
+
+}  // namespace selftest

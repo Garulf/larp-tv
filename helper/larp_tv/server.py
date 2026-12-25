@@ -1,0 +1,290 @@
+"""Talks to the plugin in the game.
+
+The plugin connects, says HELLO and sends one command a line:
+  list | tune GENERATION URL | stop GENERATION | next GENERATION | add TEXT | remove URL
+It gets messages: a header (type, generation, length) and the content.
+  L  the channels, one a line: url TAB name        S  a status line for the menu
+  T  a tick: SOUND_BYTES of s16le stereo, then PICTURE_BYTES of RGBA
+A tick or status of an older generation than the plugin's last tune or stop is dropped there.
+"""
+
+import argparse
+import logging
+import socket
+import struct
+import threading
+import time
+from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
+from pathlib import Path
+
+from .channels import BadAddress, Channel, ChannelFile, parse_source
+from .decoder import Decoder, Stalled
+from .schedule import Schedule
+from .youtube import Cancelled, LookupFailed, Stream, YouTube
+
+HELLO = b"larp-tv 1"
+PORT = 47610
+HEADER = struct.Struct("<4sII")
+LIST, STATUS, TICK = b"L\0\0\0", b"S\0\0\0", b"T\0\0\0"
+MAX_LINE = 2048
+FAILURES = 3
+SCHEDULE_SECONDS = 6 * 3600
+
+log = logging.getLogger("larp-tv")
+
+
+class Stations:
+    """Each channel's schedule, kept between visits so that coming back finds it further on."""
+
+    def __init__(self):
+        self._schedules: dict[str, tuple[float, Schedule]] = {}
+
+    def get(self, url: str) -> Schedule | None:
+        made, schedule = self._schedules.get(url, (0.0, None))
+        return schedule if schedule and time.time() - made < SCHEDULE_SECONDS else None
+
+    def keep(self, url: str, schedule: Schedule) -> None:
+        self._schedules[url] = (time.time(), schedule)
+
+
+class Broadcast:
+    """One channel on the air for one viewer, until stop()."""
+
+    def __init__(
+        self, channel: Channel, stations: Stations, youtube: YouTube, send: Callable[..., None], status: Callable[[str], None]
+    ):
+        self._channel, self._stations, self._youtube = channel, stations, youtube
+        self._send, self._status = send, status
+        self._stopped = threading.Event()
+        self._decoder: Decoder | None = None
+        self._lock = threading.Lock()
+        self._skip = False
+        self._lookups = ThreadPoolExecutor(max_workers=2)
+        self._ahead: tuple[str, Future] | None = None
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stopped.set()
+        self._youtube.cancel()
+        self._close_decoder()
+        self._lookups.shutdown(wait=False, cancel_futures=True)
+
+    def skip(self) -> None:
+        self._skip = True
+        self._close_decoder()
+
+    def _close_decoder(self) -> None:
+        with self._lock:
+            decoder, self._decoder = self._decoder, None
+        if decoder:
+            decoder.close()
+
+    def _run(self) -> None:
+        failures = 0
+        try:
+            while not self._stopped.is_set() and failures < FAILURES:
+                self._status("Tuning in...")
+                failures = 0 if self._play_one() else failures + 1
+        except (Cancelled, OSError, RuntimeError) as reason:
+            if not self._stopped.is_set():
+                log.warning("%s: %s", self._channel.name, reason)
+                self._status(f"Off the air: {reason}")
+        except LookupFailed as reason:
+            log.info("%s: %s", self._channel.name, reason)
+            self._status(f"Off the air: {reason}")
+        else:
+            if not self._stopped.is_set():
+                self._status("Off the air: the stream could not be played")
+
+    def _play_one(self) -> bool:
+        source, schedule = self._channel.source, None
+        if source.kind == "video":
+            return self._play(self._youtube.stream(source.url), 0)
+        if source.kind == "channel":
+            live = self._lookups.submit(self._youtube.live, source)
+            schedule = self._stations.get(source.url) or self._new_schedule()
+            if stream := live.result():
+                return self._play(stream, 0)
+        else:
+            schedule = self._stations.get(source.url) or self._new_schedule()
+        if not schedule:
+            raise LookupFailed("it is not live and has no videos")
+        return self._play_uploads(schedule)
+
+    def _new_schedule(self) -> Schedule | None:
+        items = self._youtube.items(self._channel.source)
+        if not items:
+            return None
+        schedule = Schedule(items, time.time())
+        self._stations.keep(self._channel.source.url, schedule)
+        return schedule
+
+    def _play_uploads(self, schedule: Schedule) -> bool:
+        failures = 0
+        while not self._stopped.is_set() and failures < FAILURES:
+            item, offset = schedule.on_air(time.time())
+            try:
+                stream = self._looked_up(item.url)
+                played = self._play(stream, offset if offset > 5 else 0, schedule)
+            except LookupFailed as reason:
+                log.info("%s: %s", item.title, reason)
+                played = False
+            failures = 0 if played or self._skip else failures + 1
+            self._skip = False
+            if not self._stopped.is_set():
+                schedule.skip(time.time())
+                self._status("Next up: " + schedule.on_air(time.time())[0].title)
+        return False
+
+    def _looked_up(self, url: str) -> Stream:
+        ahead, self._ahead = self._ahead, None
+        if ahead and ahead[0] == url:
+            return ahead[1].result()
+        return self._youtube.stream(url)
+
+    def _look_ahead(self, schedule: Schedule) -> None:
+        url = schedule.upcoming().url
+        self._ahead = (url, self._lookups.submit(self._youtube.stream, url))
+
+    def _play(self, stream: Stream, offset: float, schedule: Schedule | None = None) -> bool:
+        decoder = Decoder(stream, offset)
+        with self._lock:
+            self._decoder = decoder
+        if self._stopped.is_set():
+            self._close_decoder()
+            return False
+        shown = 0
+        try:
+            for sound, picture in decoder.ticks():
+                if not shown:
+                    self._status(("LIVE: " if stream.live else "") + stream.title)
+                    if schedule:
+                        self._look_ahead(schedule)
+                self._send(TICK, sound, picture)
+                shown += 1
+        except Stalled as reason:
+            log.info("%s: %s", stream.title, reason)
+        finally:
+            if not shown and not self._stopped.is_set() and not self._skip:
+                log.warning("%s: nothing to show. %s", stream.title, decoder.error())
+            self._close_decoder()
+        return shown > 0
+
+
+class Session:
+    def __init__(self, connection: socket.socket, channels: ChannelFile, stations: Stations, youtube: Callable[[], YouTube]):
+        self._connection, self._channels, self._stations = connection, channels, stations
+        self._youtube = youtube
+        self._sending = threading.Lock()
+        self._broadcast: Broadcast | None = None
+        self._generation = 0
+
+    def run(self) -> None:
+        try:
+            lines = self._lines()
+            if next(lines, None) != HELLO.decode():
+                return
+            for line in lines:
+                self._obey(line)
+        except OSError as reason:
+            log.info("connection lost: %s", reason)
+        finally:
+            self._stop()
+            self._connection.close()
+
+    def _lines(self):
+        with self._connection.makefile("rb") as commands:
+            while (line := commands.readline(MAX_LINE)).endswith(b"\n"):
+                yield line.decode(errors="replace").strip()
+
+    def _obey(self, line: str) -> None:
+        command, _, rest = line.partition(" ")
+        if command == "list":
+            self._send_channels()
+        elif command == "tune":
+            generation, _, url = rest.partition(" ")
+            self._tune(int(generation), url)
+        elif command == "stop":
+            self._stop()
+            self._generation = int(rest)
+        elif command == "next":
+            if self._broadcast and int(rest) == self._generation:
+                self._broadcast.skip()
+        elif command == "add":
+            threading.Thread(target=self._add, args=(rest,), daemon=True).start()
+        elif command == "remove":
+            self._channels.remove(rest)
+            self._send_channels()
+
+    def _tune(self, generation: int, url: str) -> None:
+        self._stop()
+        self._generation = generation
+        channel = self._channels.find(url)
+        if not channel:
+            return self._status(generation, "That channel is not on the list any more")
+        self._broadcast = Broadcast(
+            channel,
+            self._stations,
+            self._youtube(),
+            lambda kind, *parts: self._send(kind, generation, *parts),
+            lambda text: self._status(generation, text),
+        )
+        self._broadcast.start()
+
+    def _stop(self) -> None:
+        broadcast, self._broadcast = self._broadcast, None
+        if broadcast:
+            broadcast.stop()
+
+    def _add(self, text: str) -> None:
+        try:
+            source = parse_source(text)
+            self._status(0, f"Looking for {text}...")
+            name = self._youtube().name(source)
+            self._channels.add(name, source)
+            self._status(0, f"Added {name}")
+            self._send_channels()
+        except (BadAddress, LookupFailed) as reason:
+            log.info("add %r: %s", text, reason)
+            self._status(0, f"Could not add {text}: {reason}")
+        except OSError as reason:
+            log.info("add %r: %s", text, reason)
+
+    def _send_channels(self) -> None:
+        listing = "\n".join(f"{c.source.url}\t{c.name}" for c in self._channels.load())
+        self._send(LIST, 0, listing.encode())
+
+    def _status(self, generation: int, text: str) -> None:
+        self._send(STATUS, generation, " ".join(text.split())[:200].encode())
+
+    def _send(self, kind: bytes, generation: int, *parts: bytes) -> None:
+        with self._sending:
+            self._connection.sendall(HEADER.pack(kind, generation, sum(map(len, parts))))
+            for part in parts:
+                self._connection.sendall(part)
+
+
+def serve(listener: socket.socket, channels: ChannelFile, youtube: Callable[[], YouTube] = YouTube) -> None:
+    stations = Stations()
+    while True:
+        try:
+            connection, _ = listener.accept()
+        except OSError:
+            return
+        connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        threading.Thread(target=Session(connection, channels, stations, youtube).run, daemon=True).start()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog="larp-tv", description="Feeds YouTube channels to the TVs in the game.")
+    parser.add_argument("--port", type=int, default=PORT)
+    parser.add_argument("--channels", type=Path, default=Path.home() / ".config/larp-tv/channels.txt")
+    options = parser.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    channels = ChannelFile(options.channels)
+    log.info("%d channels in %s, port %d", len(channels.load()), options.channels, options.port)
+    serve(socket.create_server(("127.0.0.1", options.port)), channels)

@@ -46,6 +46,7 @@ public:
         }
     }
 
+    bool isMade() const { return view(0) && view(1); }
     uintptr_t shown() const { return view(front_); }
     uint32_t pitch() const { return pitch_; }
 

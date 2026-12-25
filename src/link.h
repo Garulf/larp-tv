@@ -1,0 +1,123 @@
+// The connection to the helper, on a thread of its own.
+#pragma once
+#include <winsock2.h>
+#include <windows.h>
+#include <atomic>
+#include <mutex>
+#include <string>
+#include <thread>
+#include "ticks.h"
+
+class Link {
+public:
+    Link(ticks::Queue& queue, uint16_t port) : queue_(queue), port_(port), thread_([this] { run(); }) {}
+    ~Link() {
+        ending_ = true;
+        SetEvent(ended_);
+        queue_.close();
+        hangUp();
+        thread_.join();
+        CloseHandle(ended_);
+    }
+    Link(const Link&) = delete;
+    Link& operator=(const Link&) = delete;
+
+    bool connected() const { return connected_; }
+
+    // Never blocks for long: commands are a few bytes and the helper always reads them.
+    void say(const std::string& line) {
+        std::lock_guard lock(mutex_);
+        const std::string text = line + "\n";
+        if (socket_ != INVALID_SOCKET) send(socket_, text.data(), int(text.size()), 0);
+    }
+
+    std::vector<ticks::Channel> channels() const {
+        std::lock_guard lock(mutex_);
+        return channels_;
+    }
+    std::string status() const {
+        std::lock_guard lock(mutex_);
+        return status_;
+    }
+    void setStatus(const std::string& text) {
+        std::lock_guard lock(mutex_);
+        status_ = text;
+    }
+
+private:
+    static constexpr int kRetryMs = 2000;
+
+    void run() {
+        WSADATA data;
+        if (WSAStartup(MAKEWORD(2, 2), &data)) return;
+        while (!ending_) {
+            if (dial()) {
+                say("larp-tv 1\nlist");
+                connected_ = true;
+                while (!ending_ && hear()) {}
+                connected_ = false;
+                hangUp();
+            }
+            WaitForSingleObject(ended_, kRetryMs);
+        }
+        WSACleanup();
+    }
+
+    bool dial() {
+        const SOCKET dialed = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        if (dialed == INVALID_SOCKET) return false;
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_port = htons(port_);
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        if (connect(dialed, reinterpret_cast<sockaddr*>(&address), sizeof address)) {
+            closesocket(dialed);
+            return false;
+        }
+        std::lock_guard lock(mutex_);
+        socket_ = dialed;
+        return true;
+    }
+
+    // shutdown first: it wakes a recv that is waiting on another thread.
+    void hangUp() {
+        std::lock_guard lock(mutex_);
+        if (socket_ == INVALID_SOCKET) return;
+        shutdown(socket_, SD_BOTH);
+        if (std::this_thread::get_id() == thread_.get_id()) {
+            closesocket(socket_);
+            socket_ = INVALID_SOCKET;
+        }
+    }
+
+    bool hear() {
+        return ticks::receive(
+            queue_,
+            [this](void* out, size_t size) {
+                auto* at = static_cast<char*>(out);
+                while (size) {
+                    const int got = recv(socket_, at, int(size), 0);
+                    if (got <= 0) return false;
+                    at += got;
+                    size -= got;
+                }
+                return true;
+            },
+            [this](char kind, uint32_t generation, std::string text) {
+                const bool current = generation == 0 || generation == queue_.generation();
+                std::lock_guard lock(mutex_);
+                if (kind == 'L') channels_ = ticks::parseChannels(text);
+                if (kind == 'S' && current) status_ = std::move(text);
+            });
+    }
+
+    ticks::Queue& queue_;
+    const uint16_t port_;
+    const HANDLE ended_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    mutable std::mutex mutex_;
+    SOCKET socket_ = INVALID_SOCKET;
+    std::vector<ticks::Channel> channels_;
+    std::string status_;
+    std::atomic<bool> ending_{false}, connected_{false};
+    std::thread thread_;
+};
