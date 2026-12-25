@@ -1,0 +1,11 @@
+18 picture standing
+20 key e
+23 picture e
+26 key e
+29 picture e-again
+32 key Right
+35 picture right
+38 key Left
+41 picture left
+44 key Return
+47 picture enter
