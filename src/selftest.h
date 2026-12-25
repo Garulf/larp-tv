@@ -12,6 +12,25 @@ inline void type(const char* text) {
     for (; *text; ++text) key(0xFFFF, std::string(1, *text).c_str());
 }
 
+// Looks at the TV from where the player stood when it was placed, so a TV that faces the wrong way shows its back.
+inline void film(const Television& tv) {
+    static int camera = 0;
+    if (camera) return;
+    const Vector3 player = world::player();
+    Vector3 middle = tv.tv().position;
+    const float away = std::max(game::distance(player, middle), 0.1f);
+    middle.z += 0.45f;
+    Vector3 from = middle;
+    from.x += (player.x - middle.x) / away * 1.9f;
+    from.y += (player.y - middle.y) / away * 1.9f;
+    from.z += 0.25f;
+    camera = CAM::CREATE_CAMERA_WITH_PARAMS(0x19286a9 /* DEFAULT_SCRIPTED_CAMERA */, from, Vector3{}, 50.0f, TRUE, 2);
+    CAM::POINT_CAM_AT_COORD(camera, middle);
+    CAM::RENDER_SCRIPT_CAMS(TRUE, FALSE, 0, TRUE, FALSE, 0);
+    game::log("filming: TV at %.2f %.2f %.2f, player at %.2f %.2f %.2f", tv.tv().position.x, tv.tv().position.y,
+              tv.tv().position.z, player.x, player.y, player.z);
+}
+
 struct Cost {
     double total = 0, most = 0;
     int frames = 0;
@@ -48,7 +67,8 @@ static const Step kSteps[] = {
     {3, [](const Television& tv) { report(tv, "start"); key(VK_PRIOR); }},
     {4, [](const Television&) { shot("menu"); }},
     {6, [](const Television&) { key(VK_RETURN); }},  // the first channel; there is no TV, so it places one
-    {8, [](const Television& tv) { report(tv, "tuning"); shot("tuning"); }},
+    {8, [](const Television& tv) { report(tv, "tuning"); film(tv); }},
+    {9, [](const Television&) { shot("tuning"); }},
     {22, [](const Television& tv) { report(tv, "live"); shot("live"); }},
     {32, [](const Television& tv) { report(tv, "live 10 s later"); shot("live-later"); }},
     {33, [](const Television&) { key(VK_DOWN); key(VK_RETURN); }},
