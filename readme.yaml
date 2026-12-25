@@ -1,0 +1,5 @@
+project:
+  name: larp-tv
+  description: YouTube channels on the TVs in the game, for larp with ViceHook.
+  license: GPL-3.0
+badges: []
