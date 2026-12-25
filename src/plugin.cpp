@@ -51,6 +51,7 @@ public:
         for (const Key& key : std::exchange(pressed, {})) press(key);
         for (const Key& key : keyboard_.take())
             if (isFromHook(key.code)) press(key);
+        if (closing_) closeOnceLetGo();
         if (!menu_.isOpen()) giveInputBack();
         if (watching()) watch();
         if (menu_.isOpen()) {
@@ -68,6 +69,9 @@ public:
         keyboard_.take();
         if (!menu_.isOpen()) giveInputBack();
     }
+
+    // The menu's own key acts when it is let go, see closeSoon.
+    bool actsNow(DWORD code, bool isUp) const { return isUp == (code == DWORD(key_)); }
 
     // While the menu is open the keyboard hook brings the keys, except the menu's own key and the pad's buttons.
     bool isFromHook(DWORD code) const {
@@ -100,8 +104,8 @@ private:
 
     void press(const Key& key) {
         const bool padCombo = padOpens_ && key.code == VK_GAMEPAD_DPAD_LEFT && keyIsDown(VK_GAMEPAD_RIGHT_SHOULDER);
-        if (key.code == DWORD(key_) || padCombo) return menu_.isOpen() ? closeMenu() : openMenu();
-        if (!menu_.isOpen() || !inputOwnerIsTop(owner_)) return;
+        if (key.code == DWORD(key_) || padCombo) return menu_.isOpen() ? closeSoon() : openMenu();
+        if (!menu_.isOpen() || closing_ || !inputOwnerIsTop(owner_)) return;
         if (key.ctrl) return key.code == 'V' ? pressInMenu({key.code, clipboard()}) : void();
         pressInMenu(key);
     }
@@ -122,27 +126,36 @@ private:
             case Act::Brighter: setBrightness(brightness_ + 1); break;
             case Act::Place: placeTv(); break;
             case Act::TakeAway: takeTvAway(); break;
-            case Act::Close: closeMenu(); break;
+            case Act::Close: closeSoon(); break;
         }
     }
 
     void openMenu() {
         menu_.open();
+        closing_ = false;
         if (!keyboard_.start()) game::log("no keyboard hook: fast typing may lose letters");
         if (!owner_) owner_ = inputOwnerPush(module_, "larp-tv", VH_BLOCK_KEYBOARD | VH_BLOCK_PAD_NAV);
         link_.say("list");  // the file may have been edited by hand
         if (!watching()) tvNear_ = world::nearestTv(world::player(), kNear, tv_);
     }
-    void closeMenu() {
+
+    // ViceHook's window comes and goes with the menu, and Windows misses a key that is let go at that moment: Escape
+    // would stay down and open the game's pause menu. So the menu only opens and closes while no key is down.
+    void closeSoon() {
+        closing_ = true;
+        closingSince_ = GetTickCount64();
+    }
+    void closeOnceLetGo() {
+        if (keyboard_.isAnyHeld() && GetTickCount64() - closingSince_ < kHeldTooLongMs) return;
+        closing_ = false;
         menu_.close();
         closedAt_ = GetTickCount64();
     }
 
-    // Not before the key that closed the menu is up: the game would take the same Escape for its pause menu.
     void giveInputBack() {
         if (!owner_) return;
         const uint64_t closedFor = GetTickCount64() - closedAt_;
-        if (closedFor < kLetGoMs || (keyboard_.isAnyHeld() && closedFor < kHeldTooLongMs)) return;
+        if (closedFor < kLetGoMs) return;
         inputOwnerPop(std::exchange(owner_, 0));
         keyboard_.stop();
 #ifdef TV_KEYLOG
@@ -292,12 +305,12 @@ private:
     Glow glow_{brightness_};
     game::Object tv_;
     std::string url_;
-    bool tvNear_ = false;
+    bool tvNear_ = false, closing_ = false;
     int owner_ = 0;
     uint32_t generation_ = 0, noise_ = 1, picturesShown_ = 0;
     double msDrawing_ = 0;
     const ticks::Tick* lastDrawn_ = nullptr;
-    uint64_t nextSnow_ = 0, nextSearch_ = 0, lostAt_ = 0, closedAt_ = 0;
+    uint64_t nextSnow_ = 0, nextSearch_ = 0, lostAt_ = 0, closedAt_ = 0, closingSince_ = 0;
 };
 
 static std::unique_ptr<Television> television;
@@ -307,7 +320,7 @@ static std::unique_ptr<Television> television;
 #endif
 
 static void onKey(DWORD key, WORD, BYTE, BOOL, BOOL, BOOL, BOOL isUp) {
-    if (isUp || pressed.size() > 64 || television->isFromHook(key)) return;
+    if (!television->actsNow(key, isUp) || pressed.size() > 64 || television->isFromHook(key)) return;
     char text[16] = {};
     keyToText(key, text, sizeof text);
     pressed.push_back({key, text, keyIsDown(VK_CONTROL) && !keyIsDown(VK_RMENU)});
