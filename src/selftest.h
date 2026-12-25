@@ -31,6 +31,15 @@ inline void film(const Television& tv) {
               tv.tv().position.z, player.x, player.y, player.z);
 }
 
+// Open ground, so that the TV and the camera have room.
+inline void goToTheParkingLot() {
+    Vector3 at{};
+    at.x = -2394.5f;
+    at.y = -5664.9f;
+    at.z = 3.9f;
+    ENTITY::SET_ENTITY_COORDS_NO_OFFSET(PLAYER::PLAYER_PED_ID(), at, FALSE, FALSE, FALSE, 0.0f);
+}
+
 struct Cost {
     double total = 0, most = 0;
     int frames = 0;
@@ -64,25 +73,26 @@ struct Step {
 };
 
 static const Step kSteps[] = {
-    {3, [](const Television& tv) { report(tv, "start"); key(VK_PRIOR); }},
-    {4, [](const Television&) { shot("menu"); }},
-    {6, [](const Television&) { key(VK_RETURN); }},  // the first channel; there is no TV, so it places one
-    {8, [](const Television& tv) { report(tv, "tuning"); film(tv); }},
-    {9, [](const Television&) { shot("tuning"); }},
-    {22, [](const Television& tv) { report(tv, "live"); shot("live"); }},
-    {32, [](const Television& tv) { report(tv, "live 10 s later"); shot("live-later"); }},
-    {33, [](const Television&) { key(VK_DOWN); key(VK_RETURN); }},
-    {48, [](const Television& tv) { report(tv, "second channel"); shot("second"); }},
-    {49, [](const Television&) { key(VK_DOWN); key(VK_RETURN); type("@veritasium"); }},
-    {50, [](const Television&) { shot("typing"); }},
-    {52, [](const Television&) { key(VK_RETURN); }},
-    {62, [](const Television& tv) { report(tv, "added"); shot("added"); key(VK_RETURN); }},
-    {78, [](const Television& tv) { report(tv, "third channel"); shot("third"); key(VK_ESCAPE); }},
-    {81, [](const Television&) { shot("closed"); }},
-    {83, [](const Television&) { key(VK_PRIOR); }},
-    {84, [](const Television& tv) { key(VK_DOWN); key(VK_DOWN); key(VK_DOWN); key(VK_RETURN); report(tv, "before off"); }},
-    {87, [](const Television& tv) { report(tv, "off"); shot("off"); }},
-    {90, [](const Television&) { game::log("RESULT done"); }},
+    {0, [](const Television&) { goToTheParkingLot(); }},
+    {12, [](const Television& tv) { report(tv, "start"); key(VK_PRIOR); }},
+    {14, [](const Television& tv) { report(tv, "menu open"); shot("menu"); }},
+    {16, [](const Television&) { key(VK_RETURN); }},  // the first channel; there is no TV, so it places one
+    {18, [](const Television& tv) { report(tv, "tuning"); film(tv); }},
+    {19, [](const Television&) { shot("tuning"); }},
+    {32, [](const Television& tv) { report(tv, "live"); shot("live"); }},
+    {42, [](const Television& tv) { report(tv, "live 10 s later"); shot("live-later"); }},
+    {43, [](const Television&) { key(VK_DOWN); key(VK_RETURN); }},
+    {58, [](const Television& tv) { report(tv, "second channel"); shot("second"); }},
+    {59, [](const Television&) { key(VK_DOWN); key(VK_RETURN); type("@veritasium"); }},
+    {60, [](const Television&) { shot("typing"); }},
+    {62, [](const Television&) { key(VK_RETURN); }},
+    {72, [](const Television& tv) { report(tv, "added"); shot("added"); key(VK_RETURN); }},
+    {88, [](const Television& tv) { report(tv, "third channel"); shot("third"); key(VK_ESCAPE); }},
+    {91, [](const Television&) { shot("closed"); }},
+    {93, [](const Television&) { key(VK_PRIOR); }},
+    {94, [](const Television& tv) { key(VK_DOWN); key(VK_DOWN); key(VK_DOWN); key(VK_RETURN); report(tv, "before off"); }},
+    {97, [](const Television& tv) { report(tv, "off"); shot("off"); }},
+    {100, [](const Television&) { game::log("RESULT done"); }},
 };
 
 inline void step(const Television& tv) {

@@ -6,7 +6,7 @@ from conftest import answer
 
 from larp_tv.channels import ChannelFile
 from larp_tv.decoder import PICTURE_BYTES, SILENCE, SOUND_BYTES
-from larp_tv.server import HEADER, LIST, STATUS, TICK, serve
+from larp_tv.server import HEADER, LIST, STATUS, TICK, plain, serve
 
 BASE = "https://www.youtube.com/@xyz"
 
@@ -122,6 +122,10 @@ def test_plays_when_linux_refuses_larger_pipes(station, clips, monkeypatch):
     viewer = Viewer(station({f"{BASE}/live": answer(clips["red"], "On air", live=True)}))
     viewer.say(f"tune 1 {BASE}")
     assert color(viewer.hear(TICK, 1)) == RED
+
+
+def test_emoji_are_left_out():
+    assert plain("lofi \U0001f384 radio\n\u2764\ufe0f café") == "lofi radio \u2764 café"
 
 
 def test_a_channel_with_nothing_says_so(station):

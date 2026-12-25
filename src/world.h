@@ -26,8 +26,11 @@ inline bool isPlaying() {
 
 inline Vector3 cameraAt() { return CAM::GET_FINAL_RENDERED_CAM_COORD(); }
 
-inline Vector3 cameraWay() {
-    const Vector3 turn = CAM::GET_FINAL_RENDERED_CAM_ROT(2);
+// Where the player looks: their own camera, also while the game shows a cinematic one because they stand idle.
+inline Vector3 playersEye() { return CAM::GET_GAMEPLAY_CAM_COORD(); }
+
+inline Vector3 playersLook() {
+    const Vector3 turn = CAM::GET_GAMEPLAY_CAM_ROT(2);
     Vector3 way{};
     way.x = -std::sin(turn.z) * std::cos(turn.x);
     way.y = std::cos(turn.z) * std::cos(turn.x);

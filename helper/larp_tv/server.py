@@ -34,6 +34,12 @@ SCHEDULE_SECONDS = 6 * 3600
 log = logging.getLogger("larp-tv")
 
 
+def plain(text: str) -> str:
+    """One line without emoji, which the game's menu can't draw."""
+    kept = "".join(c for c in text if ord(c) < 0x10000 and c not in "\u200d\ufe0e\ufe0f")
+    return " ".join(kept.split())
+
+
 class Stations:
     """Each channel's schedule, kept between visits so that coming back finds it further on."""
 
@@ -255,11 +261,11 @@ class Session:
             log.info("add %r: %s", text, reason)
 
     def _send_channels(self) -> None:
-        listing = "\n".join(f"{c.source.url}\t{c.name}" for c in self._channels.load())
+        listing = "\n".join(f"{c.source.url}\t{plain(c.name)}" for c in self._channels.load())
         self._send(LIST, 0, listing.encode())
 
     def _status(self, generation: int, text: str) -> None:
-        self._send(STATUS, generation, " ".join(text.split())[:200].encode())
+        self._send(STATUS, generation, plain(text)[:200].encode())
 
     def _send(self, kind: bytes, generation: int, *parts: bytes) -> None:
         with self._sending:

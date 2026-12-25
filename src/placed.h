@@ -29,7 +29,7 @@ public:
 
     bool place(Vector3& at) {
         if (tvs_.size() >= kMost) return false;
-        const Vector3 eye = world::cameraAt(), way = world::cameraWay(), player = world::player();
+        const Vector3 eye = world::playersEye(), way = world::playersLook(), player = world::player();
         Placed tv;
         tv.at = spot(eye, way, player);
         tv.heading = std::atan2(-(tv.at.x - player.x), tv.at.y - player.y);  // its back to the far side, its screen to the player
