@@ -9,6 +9,7 @@
 #include <thread>
 #include <utility>
 #include <vector>
+#include "game.h"
 #include "menu.h"
 
 class Keyboard {
@@ -72,6 +73,9 @@ private:
         if (event.vkCode >= isDown_.size()) return;
         const bool wasDown = std::exchange(isDown_[event.vkCode], down);
         held_ += int(down) - int(wasDown);
+#ifdef TV_KEYLOG
+        game::log("key %02lx scan %02lx flags %02lx %s, held %d", event.vkCode, event.scanCode, event.flags, down ? "down" : "up", held_.load());
+#endif
         const HWND front = GetForegroundWindow();
         if (!down || (wasDown && !repeats(event.vkCode)) || !isOurs(front)) return;
         Key key{event.vkCode, "", (isDown_[VK_LCONTROL] || isDown_[VK_RCONTROL]) && !isDown_[VK_RMENU]};

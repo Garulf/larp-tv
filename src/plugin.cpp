@@ -41,6 +41,11 @@ public:
 
     void frame() {
         speaker_.gameIsRunning();
+#ifdef TV_KEYLOG
+        if (GetTickCount64() < keyLogUntil_)
+            for (int code = 8; code < 255; ++code)
+                if (GetAsyncKeyState(code) < 0) game::log("Windows says %02x is down", code);
+#endif
         const Vector3 player = world::player();
         placed_.update(player);
         for (const Key& key : std::exchange(pressed, {})) press(key);
@@ -140,6 +145,10 @@ private:
         if (closedFor < kLetGoMs || (keyboard_.isAnyHeld() && closedFor < kHeldTooLongMs)) return;
         inputOwnerPop(std::exchange(owner_, 0));
         keyboard_.stop();
+#ifdef TV_KEYLOG
+        game::log("let go after %llu ms, held %d", closedFor, keyboard_.isAnyHeld());
+        keyLogUntil_ = GetTickCount64() + 1500;
+#endif
     }
 
     void setVolume(int volume) {
@@ -277,6 +286,9 @@ private:
     Screen screen_;
     Menu menu_;
     Keyboard keyboard_;
+#ifdef TV_KEYLOG
+    uint64_t keyLogUntil_ = 0;
+#endif
     Glow glow_{brightness_};
     game::Object tv_;
     std::string url_;

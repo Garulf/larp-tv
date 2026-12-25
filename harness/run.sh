@@ -17,8 +17,8 @@ done
 "$test_dir/prepare.sh" || exit 1
 rm -rf "$mods/ViceHook.log" "$test_dir/shots"; mkdir -p "$test_dir/shots"
 sink=$(pactl load-module module-null-sink sink_name=larp_tv_game rate=48000)
-trap 'systemctl --user stop larp-tv-test 2>/dev/null; systemctl --user stop larp-tv-test-helper 2>/dev/null; kill $recorder 2>/dev/null; pactl unload-module "$sink"' EXIT
-rm -f "$test_dir/channels.txt" "$test_dir/sound.wav"
+trap 'systemctl --user stop larp-tv-test-record 2>/dev/null; systemctl --user stop larp-tv-test 2>/dev/null; systemctl --user stop larp-tv-test-helper 2>/dev/null; kill $recorder 2>/dev/null; pactl unload-module "$sink"' EXIT
+rm -f "$test_dir/channels.txt" "$test_dir/sound.wav" "$test_dir/video.mkv"
 systemd-run --user --quiet --collect --unit=larp-tv-test-helper --setenv=PATH="$PATH" --setenv=PYTHONUNBUFFERED=1 \
   --working-directory="$test_dir/helper" -p StandardOutput=append:"$test_dir/helper.log" -p StandardError=append:"$test_dir/helper.log" \
   python3 -m larp_tv --channels "$test_dir/channels.txt"
@@ -69,8 +69,18 @@ press() {
   say "$1 $2 to $display"
 }
 xdotool=$(command -v xdotool || ls -d /nix/store/*-xdotool-*/bin/xdotool | head -1)
+filming=0
+film() {
+  [ $filming = 0 ] && [ -f "$test_dir/film" ] && grep -aq "\[tv\] ready" "$mods/ViceHook.log" 2>/dev/null || return 0
+  systemd-run --user --quiet --collect --unit=larp-tv-test-record --setenv=PATH="$PATH" \
+    -p StandardOutput=append:"$test_dir/run.log" -p StandardError=append:"$test_dir/run.log" \
+    "$test_dir/record.sh" "$test_dir/video.mkv"
+  filming=1
+  say "filming"
+}
 sleep 15
 while systemctl --user is-active -q larp-tv-test; do
+  film
   if follow_script; then say "stopped: script done"; break; fi
   [ -f "$test_dir/timed.txt" ] || take_pictures
   if grep -aq "\[tv\] RESULT" "$mods/ViceHook.log" 2>/dev/null; then sleep 4; say "stopped: test finished"; break; fi
@@ -81,5 +91,6 @@ while systemctl --user is-active -q larp-tv-test; do
   if [ $(($(date +%s) - began)) -gt 420 ]; then say "stopped: 7 minutes passed"; break; fi
   sleep 0.5
 done
+systemctl --user stop larp-tv-test-record 2>/dev/null  # first, so the film is closed properly
 systemctl --user stop larp-tv-test 2>/dev/null
 say "over"

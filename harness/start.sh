@@ -1,19 +1,26 @@
 #!/usr/bin/env bash
 # On the build machine: copies everything to albedo and starts run.sh there when nobody uses the game.
-# Usage: harness/start.sh [real]. "real" tests the build players get, with the key presses and the saved TV in harness/real.
+# Usage: harness/start.sh [film|real|keylog]. "real" tests the build players get, with the key presses and the saved TV in
+# harness/real. "keylog" is the same with every key in the log, and the presses in harness/real/keys.txt.
+# "film" is the self-test, filmed to video.mkv.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 copy=$(mktemp -d)
 trap 'rm -rf "$copy"' EXIT
-cp -r harness/{run.sh,prepare.sh,input.txt} "$copy/"
+cp -r harness/{run.sh,prepare.sh,record.sh,input.txt} "$copy/"
 if [ "${1:-}" = real ]; then
   cp build/larp-tv.asi "$copy/larp-tv.asi"
   cp harness/real/{larp-tv.ini,timed.txt} "$copy/"
+elif [ "${1:-}" = keylog ]; then
+  cp build/larp-tv-keylog.asi "$copy/larp-tv.asi"
+  cp harness/real/larp-tv.ini "$copy/"
+  cp harness/real/keys.txt "$copy/timed.txt"
 else
   cp build/larp-tv-selftest.asi "$copy/larp-tv.asi"
 fi
+[ "${1:-}" != film ] || touch "$copy/film"
 mkdir "$copy/helper" && cp -r helper/larp_tv "$copy/helper/"
-timeout 20 ssh -o BatchMode=yes albedo '! systemctl --user is-active -q larp-tv-queue && cd ~/Games/larp-tv && rm -rf helper larp-tv.ini timed.txt'
+timeout 20 ssh -o BatchMode=yes albedo '! systemctl --user is-active -q larp-tv-queue && cd ~/Games/larp-tv && rm -rf helper larp-tv.ini timed.txt film'
 timeout 60 scp -qr -o BatchMode=yes "$copy/." albedo:Games/larp-tv/
 timeout 20 ssh -o BatchMode=yes albedo 'bash -s' <<'X'
 if [ -e /tmp/victory-albedo.lock.d ] || systemctl --user is-active -q larp-ma-radio-proof || systemctl --user is-active -q larp-game-session || pgrep -f "[l]arp\.exe run" >/dev/null; then

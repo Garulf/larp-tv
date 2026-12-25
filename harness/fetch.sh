@@ -16,6 +16,7 @@ remote 'cd ~/Games/larp-tv; mods=tree/target/x86_64-pc-windows-msvc/release/mods
   echo "original saves, before and now:"; cat original-data.before
   find ~/Games/larp/data -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum'
 timeout 120 scp -q -o BatchMode=yes 'albedo:Games/larp-tv/shots/*.png' albedo:Games/larp-tv/sound.wav "$out/"
+! remote 'test -f ~/Games/larp-tv/film' || timeout 180 scp -q -o BatchMode=yes albedo:Games/larp-tv/video.mkv "$out/"
 cd "$out" || exit 1
 ls ./*.png | xargs -P4 -I{} ffmpeg -v error -y -i {} -vf scale=960:-2 {}.jpg
 ls ./*.jpg
