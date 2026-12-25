@@ -1,6 +1,58 @@
 // A picture of ours on a TV: two textures the game made for us, shown in turn on the TV's screen material.
 #pragma once
+#include <atomic>
+#include <mutex>
 #include "game.h"
+
+struct Shown {
+    uintptr_t image, view;
+};
+
+// A TV that the game plays a movie on is not drawn with the textures of its material. Each frame the game lends it the
+// movie's picture; for one TV, this lends ours instead. The game never frees what is lent.
+class MovieSwap {
+public:
+    static bool install(HMODULE module) {
+        static constexpr uint8_t kStart[] = {0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48};
+        return hookInstall(module, reinterpret_cast<void*>(game::at(0x423C20)), reinterpret_cast<void*>(onLend),
+                           reinterpret_cast<void**>(&theirLend_), kStart, sizeof kStart);
+    }
+    static void show(uintptr_t entity, Shown shown) {
+        const uintptr_t borrower = borrowerOf(entity);
+        std::lock_guard lock(mutex_);
+        borrower_ = borrower;
+        shown_ = shown;
+    }
+    static void stop() { borrower_ = 0; }
+    static bool playsMovie(uintptr_t entity) {
+        const uintptr_t borrower = borrowerOf(entity);
+        uint8_t flags = 0;
+        return borrower && game::read(borrower + kFlags, flags) && (flags & kLent);
+    }
+
+private:
+    static constexpr size_t kLentImage = 0x40, kLentView = 0x50, kFlags = 0x6D;
+    static constexpr uint8_t kLent = 0x40;
+
+    static uintptr_t borrowerOf(uintptr_t entity) {
+        return reinterpret_cast<uintptr_t (*)(uintptr_t, uint32_t)>(game::at(0x54868D0))(entity, 0);
+    }
+
+    static void onLend(uint64_t key, uintptr_t borrower) {
+        theirLend_(key, borrower);
+        if (borrower != borrower_) return;
+        std::lock_guard lock(mutex_);
+        auto& image = *reinterpret_cast<uintptr_t*>(borrower + kLentImage);
+        if (!image) return;
+        image = shown_.image;
+        *reinterpret_cast<uintptr_t*>(borrower + kLentView) = shown_.view;
+    }
+
+    static inline void (*theirLend_)(uint64_t, uintptr_t);
+    static inline std::mutex mutex_;
+    static inline std::atomic<uintptr_t> borrower_ = 0;
+    static inline Shown shown_;
+};
 
 class Picture {
 public:
@@ -47,7 +99,7 @@ public:
     }
 
     bool isMade() const { return view(0) && view(1); }
-    uintptr_t shown() const { return view(front_); }
+    Shown shown() const { return {images_[front_], view(front_)}; }
     uint32_t pitch() const { return pitch_; }
 
 private:
@@ -92,8 +144,11 @@ public:
                game::distance(now.position, tv_.position) < 0.5f && game::shaderGroupOf(tv_.entity) == group_;
     }
 
-    void show(uintptr_t view) const {
-        for (const Saved& s : saved_) set(s.slot, view, 0);
+    bool isLit() const { return MovieSwap::playsMovie(tv_.entity); }
+
+    void show(Shown shown) const {
+        for (const Saved& s : saved_) set(s.slot, shown.view, 0);
+        MovieSwap::show(tv_.entity, shown);
     }
 
     void restore() const {
@@ -101,6 +156,7 @@ public:
     }
 
     void detach() {
+        MovieSwap::stop();
         if (alive()) restore();
         for (const Saved& s : saved_)
             if (s.streaming)

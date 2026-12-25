@@ -11,11 +11,11 @@ class Glow {
 public:
     static constexpr int kLeast = 1, kMost = 8;
 
-    explicit Glow(int brightness) {
+    explicit Glow(float brightness) {
         for (int i = 0; i < 256; ++i) {
             const float value = float(i) / 255;
             const float light = value <= 0.04045f ? value / 12.92f : std::pow((value + 0.055f) / 1.055f, 2.4f);
-            half_[i] = toHalf(light * float(brightness));
+            half_[i] = toHalf(light * brightness);
         }
     }
 

@@ -22,6 +22,14 @@ This copies `larp-tv.asi` into `mods` and starts the helper as the user service 
 {% block usage %}
 ## Usage
 
+### With the TV's own remote
+
+Switch a TV on as usual and change channels. After the game's last channel come your YouTube channels, then the game's first channel again. The prompt shows the name of the channel, the volume buttons work, and turning the TV off turns YouTube off.
+
+### With the TV menu
+
+The menu is where you add and remove channels. It also works on TVs without a remote, and on TVs you place yourself.
+
 Press **Page Up** in the game, or RB + d-pad left on a pad, to open the TV menu.
 
 | In the menu | |
@@ -30,12 +38,14 @@ Press **Page Up** in the game, or RB + d-pad left on a pad, to open the TV menu.
 | Add a YouTube channel | Type a `@handle`, or paste the link of a channel, playlist or video, and press Enter. |
 | Delete or X on a channel | Take it off the list. |
 | Next video | Skip to the next upload. |
-| Volume | Left and right. The sound also fades as you walk away. |
+| Volume | Left and right. The sound also fades as you walk away. On a TV with a remote, the remote's volume comes on top. |
 | Brightness | 1 to 8. The game lights the screen like any surface, so turn it up for a dark room. |
 | Place a TV where I'm looking | Puts a TV there. It is still there in your next session. |
 | Take this TV away | Only for a TV you placed. |
 
 A channel that is live shows its live stream. Any other channel plays its latest uploads in turn. It keeps its own clock, so when you flip away and come back it has moved on.
+
+While a channel loads, a ring turns on a black screen. When the video starts, YouTube's player shows for a few seconds: title, progress bar and buttons. It is only to look at. It needs an ffmpeg with libass, which most builds have; without it the video plays without a player.
 
 Only one TV plays at a time. It turns off when you are more than 60 m away.
 
@@ -65,11 +75,13 @@ NASA = @NASA
 {% block extra %}
 ## How it works
 
-The helper asks yt-dlp what a channel shows, has ffmpeg turn it into 1280x720 pictures at 30 a second with their sound, and sends both to the plugin over a connection that only this PC can reach. The plugin writes each picture into a texture the game made and points the TV's screen material at it. The picture follows the sound that is being heard.
+The helper asks yt-dlp what a channel shows, has ffmpeg turn it into 1280x720 pictures at 30 a second with their sound, and sends both to the plugin over a connection that only this PC can reach. The plugin writes each picture into a texture the game made and points the TV's screen material at it. While the game plays one of its own movies on the TV, it draws that instead of the material, so the plugin lends it the YouTube picture in place of the movie's. The picture follows the sound that is being heard.
+
+The game's script for the TV never learns about YouTube. It stays on the channel it was on, in silence, and doesn't get the button presses that move among YouTube channels.
 
 ## Development
 
-`./test.sh` runs every test that works without the game. `./build.sh --selftest` builds a plugin that drives its own menu, and `harness/run.sh` plays it on a test copy of the game.
+`./test.sh` runs every test that works without the game. `./build.sh --selftest` builds a plugin that drives its own menu, and `harness/start.sh` plays it on a test copy of the game. `harness/start.sh remote` puts the player before a TV with a remote, and `harness/live.sh` presses buttons there.
 
 `src/game.h` and `src/screen.h` are ported from [mod-in-game-tv](https://github.com/viper-mods/mod-in-game-tv) and [viper](https://github.com/viper-community/viper).
 {% endblock %}

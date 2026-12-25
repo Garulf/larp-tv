@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Every test that runs without the game: the helper (tox) and the tick queue, under two sanitizers.
+# Every test that runs without the game: the helper (tox), the order of the channels, the spinner, and the tick queue under two sanitizers.
 set -euo pipefail
 cd "$(dirname "$0")"
 out=$(mktemp -d)
@@ -8,4 +8,7 @@ queue() { g++ -std=c++20 -O0 -g -Wall -Wextra "-fsanitize=$1" -o "$out/$1" tests
 queue thread & first=$!
 queue address,undefined & second=$!
 (cd helper && tox run-parallel -q) & third=$!
-wait $first && wait $second && wait $third
+small() { g++ -std=c++20 -O1 -Wall -Wextra -fsanitize=address,undefined -o "$out/$1" "tests/$1_test.cpp" && "$out/$1"; }
+small spinner & fourth=$!
+small dial
+wait $first && wait $second && wait $third && wait $fourth

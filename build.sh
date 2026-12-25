@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Builds build/larp-tv.asi. With --selftest it builds build/larp-tv-selftest.asi, which drives its own menu.
 # With --keylog it builds build/larp-tv-keylog.asi, which logs each key while the menu is open: for tests only.
-# With --probe it builds build/larp-tv-probe.asi, which logs what the game's own TV script does.
+# With --stand it builds build/larp-tv-stand.asi, which puts the player before a TV with a remote.
 set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p build
 name=larp-tv flags=() source=src/plugin.cpp
 [ "${1:-}" != --selftest ] || { name=larp-tv-selftest; flags=(-DTV_SELFTEST); }
-[ "${1:-}" != --probe ] || { name=larp-tv-probe; flags=(-Isrc); source=harness/remote/probe.cpp; }
+[ "${1:-}" != --stand ] || { name=larp-tv-stand; flags=(-Isrc); source=harness/remote/stand.cpp; }
 [ "${1:-}" != --keylog ] || { name=larp-tv-keylog; flags=(-DTV_KEYLOG); }
 x86_64-w64-mingw32-g++-posix -std=c++20 -O2 -shared -static -s -Wall -Wextra -Wno-unused-function -Wno-attributes -Wno-format \
   -DNOMINMAX -DWIN32_LEAN_AND_MEAN -D_WIN32_WINNT=0x0A00 "${flags[@]}" -isystem sdk -o "build/$name.asi" "$source" \
