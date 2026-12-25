@@ -3,6 +3,7 @@
 #include "link.h"
 #include <xinput.h>
 #include <utility>
+#include "keyboard.h"
 #include "menu.h"
 #include "placed.h"
 #include "screen.h"
@@ -10,6 +11,19 @@
 
 static HMODULE module_;
 static std::vector<Key> pressed;  // since the last frame; the handler and the script share a thread
+
+static std::string clipboard() {
+    std::string text;
+    if (!OpenClipboard(nullptr)) return text;
+    if (const HANDLE data = GetClipboardData(CF_UNICODETEXT))
+        if (const auto* wide = static_cast<const wchar_t*>(GlobalLock(data))) {
+            char utf8[1024] = {};
+            if (WideCharToMultiByte(CP_UTF8, 0, wide, -1, utf8, sizeof utf8, nullptr, nullptr)) text = utf8;
+            GlobalUnlock(data);
+        }
+    CloseClipboard();
+    return text;
+}
 
 class Television {
 public:
@@ -30,6 +44,9 @@ public:
         const Vector3 player = world::player();
         placed_.update(player);
         for (const Key& key : std::exchange(pressed, {})) press(key);
+        for (const Key& key : keyboard_.take())
+            if (isFromHook(key.code)) press(key);
+        if (!menu_.isOpen()) giveInputBack();
         if (watching()) watch();
         if (menu_.isOpen()) {
             menu_.update(model());
@@ -38,6 +55,19 @@ public:
         } else if (padOpens_ && keyIsDown(VK_GAMEPAD_RIGHT_SHOULDER)) {
             holdGamePad(module_, "larp-tv", XINPUT_GAMEPAD_DPAD_LEFT);
         }
+    }
+
+    // While the game is paused or loading, no key counts.
+    void rest() {
+        pressed.clear();
+        keyboard_.take();
+        if (!menu_.isOpen()) giveInputBack();
+    }
+
+    // While the menu is open the keyboard hook brings the keys, except the menu's own key and the pad's buttons.
+    bool isFromHook(DWORD code) const {
+        const bool isPad = code >= VK_GAMEPAD_A && code <= VK_GAMEPAD_RIGHT_THUMBSTICK_LEFT;
+        return keyboard_.isRunning() && !isPad && code != DWORD(key_);
     }
 
     // Puts the game back as it was, without waiting: ViceHook is about to unload the plugin.
@@ -56,7 +86,7 @@ public:
 
 private:
     static constexpr float kNear = 10, kForget = 60;
-    static constexpr uint64_t kLostMs = 3000, kSnowMs = 50;
+    static constexpr uint64_t kLostMs = 3000, kSnowMs = 50, kLetGoMs = 150, kHeldTooLongMs = 2000;
 
     MenuModel model() const {
         std::string status = link_.connected() ? link_.status() : "The TV helper is not running";
@@ -67,6 +97,11 @@ private:
         const bool padCombo = padOpens_ && key.code == VK_GAMEPAD_DPAD_LEFT && keyIsDown(VK_GAMEPAD_RIGHT_SHOULDER);
         if (key.code == DWORD(key_) || padCombo) return menu_.isOpen() ? closeMenu() : openMenu();
         if (!menu_.isOpen() || !inputOwnerIsTop(owner_)) return;
+        if (key.ctrl) return key.code == 'V' ? pressInMenu({key.code, clipboard()}) : void();
+        pressInMenu(key);
+    }
+
+    void pressInMenu(const Key& key) {
         menu_.update(model());
         const Choice choice = menu_.press(key);
         switch (choice.act) {
@@ -88,13 +123,23 @@ private:
 
     void openMenu() {
         menu_.open();
-        owner_ = inputOwnerPush(module_, "larp-tv", VH_BLOCK_KEYBOARD | VH_BLOCK_PAD_NAV);
+        if (!keyboard_.start()) game::log("no keyboard hook: fast typing may lose letters");
+        if (!owner_) owner_ = inputOwnerPush(module_, "larp-tv", VH_BLOCK_KEYBOARD | VH_BLOCK_PAD_NAV);
         link_.say("list");  // the file may have been edited by hand
         if (!watching()) tvNear_ = world::nearestTv(world::player(), kNear, tv_);
     }
     void closeMenu() {
         menu_.close();
-        inputOwnerPop(owner_);
+        closedAt_ = GetTickCount64();
+    }
+
+    // Not before the key that closed the menu is up: the game would take the same Escape for its pause menu.
+    void giveInputBack() {
+        if (!owner_) return;
+        const uint64_t closedFor = GetTickCount64() - closedAt_;
+        if (closedFor < kLetGoMs || (keyboard_.isAnyHeld() && closedFor < kHeldTooLongMs)) return;
+        inputOwnerPop(std::exchange(owner_, 0));
+        keyboard_.stop();
     }
 
     void setVolume(int volume) {
@@ -231,6 +276,7 @@ private:
     Picture picture_;
     Screen screen_;
     Menu menu_;
+    Keyboard keyboard_;
     Glow glow_{brightness_};
     game::Object tv_;
     std::string url_;
@@ -239,7 +285,7 @@ private:
     uint32_t generation_ = 0, noise_ = 1, picturesShown_ = 0;
     double msDrawing_ = 0;
     const ticks::Tick* lastDrawn_ = nullptr;
-    uint64_t nextSnow_ = 0, nextSearch_ = 0, lostAt_ = 0;
+    uint64_t nextSnow_ = 0, nextSearch_ = 0, lostAt_ = 0, closedAt_ = 0;
 };
 
 static std::unique_ptr<Television> television;
@@ -248,24 +294,11 @@ static std::unique_ptr<Television> television;
 #include "selftest.h"
 #endif
 
-static std::string clipboard() {
-    std::string text;
-    if (!OpenClipboard(nullptr)) return text;
-    if (const HANDLE data = GetClipboardData(CF_UNICODETEXT))
-        if (const auto* wide = static_cast<const wchar_t*>(GlobalLock(data))) {
-            char utf8[1024] = {};
-            if (WideCharToMultiByte(CP_UTF8, 0, wide, -1, utf8, sizeof utf8, nullptr, nullptr)) text = utf8;
-            GlobalUnlock(data);
-        }
-    CloseClipboard();
-    return text;
-}
-
 static void onKey(DWORD key, WORD, BYTE, BOOL, BOOL, BOOL, BOOL isUp) {
-    if (isUp || pressed.size() > 64) return;
+    if (isUp || pressed.size() > 64 || television->isFromHook(key)) return;
     char text[16] = {};
     keyToText(key, text, sizeof text);
-    pressed.push_back({key, key == 'V' && keyIsDown(VK_CONTROL) ? clipboard() : text});
+    pressed.push_back({key, text, keyIsDown(VK_CONTROL) && !keyIsDown(VK_RMENU)});
 }
 
 static void onUnload() {
@@ -283,7 +316,7 @@ static void scriptMain() {
     while (true) {
         scriptWait(0);
         if (!world::isPlaying()) {
-            pressed.clear();
+            television->rest();
             continue;
         }
 #ifdef TV_SELFTEST

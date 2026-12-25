@@ -9,6 +9,7 @@
 struct Key {
     DWORD code;
     std::string text;
+    bool ctrl = false;
 };
 
 enum class Act { None, Watch, Remove, Add, Skip, Off, Quieter, Louder, Darker, Brighter, Place, TakeAway, Close };
