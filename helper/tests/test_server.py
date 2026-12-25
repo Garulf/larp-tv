@@ -114,6 +114,16 @@ def test_add_and_remove(station):
     assert viewer.hear(STATUS).startswith(b"Could not add @gone")
 
 
+def test_plays_when_linux_refuses_larger_pipes(station, clips, monkeypatch):
+    def refuse(*_):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr("larp_tv.decoder.fcntl.fcntl", refuse)
+    viewer = Viewer(station({f"{BASE}/live": answer(clips["red"], "On air", live=True)}))
+    viewer.say(f"tune 1 {BASE}")
+    assert color(viewer.hear(TICK, 1)) == RED
+
+
 def test_a_channel_with_nothing_says_so(station):
     viewer = Viewer(station({}))
     viewer.say(f"tune 1 {BASE}")

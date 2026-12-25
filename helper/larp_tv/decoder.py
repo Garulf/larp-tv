@@ -1,5 +1,6 @@
 """Turns a stream into ticks: one picture and the sound that goes with it."""
 
+import contextlib
 import fcntl
 import os
 import queue
@@ -55,6 +56,12 @@ def _input(source: Input, start: float) -> list[str]:
     return [*options, "-i", source.url]
 
 
+def _widen(pipe: int) -> None:
+    """Fewer, larger reads. Linux refuses when the user's programs hold many pipes already, as a game does."""
+    with contextlib.suppress(OSError):
+        fcntl.fcntl(pipe, fcntl.F_SETPIPE_SZ, PIPE_BYTES)
+
+
 class Decoder:
     def __init__(self, stream: Stream, start: float = 0):
         self._pictures: queue.Queue = queue.Queue(maxsize=FPS)
@@ -64,7 +71,7 @@ class Decoder:
         picture_read, picture_write = os.pipe()
         sound_read, sound_write = os.pipe()
         for end in (picture_read, sound_read):
-            fcntl.fcntl(end, fcntl.F_SETPIPE_SZ, PIPE_BYTES)
+            _widen(end)
         try:
             self._process = subprocess.Popen(
                 ffmpeg_command(stream, start, picture_write, sound_write),
