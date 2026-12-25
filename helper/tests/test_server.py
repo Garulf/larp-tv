@@ -47,8 +47,8 @@ def station(tmp_path, youtube):
 
 
 def color(tick):
-    middle = SOUND_BYTES + PICTURE_BYTES // 2 + 640 * 4
-    return tuple(value > 128 for value in tick[middle : middle + 3])
+    beside_the_middle = SOUND_BYTES + (360 * 1280 + 900) * 4
+    return tuple(value > 128 for value in tick[beside_the_middle : beside_the_middle + 3])
 
 
 RED, BLUE, GREEN = (True, False, False), (False, False, True), (False, True, False)

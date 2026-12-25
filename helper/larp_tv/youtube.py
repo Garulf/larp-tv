@@ -49,6 +49,7 @@ class Stream:
     live: bool
     video: Input
     audio: Input | None  # the same input as the video when one stream holds both
+    duration: float = 0  # 0 when it has no end yet
 
 
 class YouTube:
@@ -151,6 +152,7 @@ def read_stream(info: dict) -> Stream:
         live=info.get("live_status") == "is_live",
         video=picture,
         audio=picture if audio is video else audio and _input(audio),
+        duration=float(info.get("duration") or 0),
     )
 
 

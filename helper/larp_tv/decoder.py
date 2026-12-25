@@ -10,6 +10,7 @@ import tempfile
 import threading
 from collections.abc import Iterator
 
+from . import player
 from .youtube import Input, Stream
 
 WIDTH, HEIGHT, FPS = 1280, 720, 30
@@ -23,7 +24,7 @@ PIPE_BYTES = 1 << 20
 
 FILTER = (
     f"fps={FPS}:start_time=0,scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease,"
-    f"pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=rgba"
+    f"pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2,setsar=1"
 )
 
 
@@ -31,7 +32,7 @@ class Stalled(Exception):
     pass
 
 
-def ffmpeg_command(stream: Stream, start: float, picture_fd: int, sound_fd: int) -> list[str]:
+def ffmpeg_command(stream: Stream, start: float, picture_fd: int, sound_fd: int, player_fd: int | None = None) -> list[str]:
     command = ["ffmpeg", "-nostdin", "-v", "error", *_input(stream.video, start)]
     sound_input = 0
     if stream.audio and stream.audio is not stream.video:
@@ -39,7 +40,8 @@ def ffmpeg_command(stream: Stream, start: float, picture_fd: int, sound_fd: int)
         command += ["-isync", "0"] if stream.live else []
         command += _input(stream.audio, start)
         sound_input = 1
-    command += ["-map", "0:v:0", "-vf", FILTER, "-f", "rawvideo", f"pipe:{picture_fd}"]
+    drawn = "" if player_fd is None else f",ass=/dev/fd/{player_fd}"
+    command += ["-map", "0:v:0", "-vf", f"{FILTER}{drawn},format=rgba", "-f", "rawvideo", f"pipe:{picture_fd}"]
     if stream.audio:
         command += ["-map", f"{sound_input}:a:0", "-ac", "2", "-ar", str(SAMPLE_RATE)]
         command += ["-af", "aresample=async=1000:first_pts=0", "-f", "s16le", f"pipe:{sound_fd}"]
@@ -64,19 +66,25 @@ def _widen(pipe: int) -> None:
 
 
 class Decoder:
-    def __init__(self, stream: Stream, start: float = 0):
+    def __init__(self, stream: Stream, start: float = 0, showing: player.Showing | None = None):
         self._pictures: queue.Queue = queue.Queue(maxsize=FPS)
         self._sounds: queue.Queue = queue.Queue(maxsize=FPS * 20)
         self._closed = threading.Event()
         self._errors = tempfile.TemporaryFile()
+        self._player = tempfile.TemporaryFile()
+        player_fds = ()
+        if showing and player.can_draw():
+            self._player.write(player.script(showing).encode())
+            self._player.flush()
+            player_fds = (self._player.fileno(),)
         picture_read, picture_write = os.pipe()
         sound_read, sound_write = os.pipe()
         for end in (picture_read, sound_read):
             _widen(end)
         try:
             self._process = subprocess.Popen(
-                ffmpeg_command(stream, start, picture_write, sound_write),
-                pass_fds=(picture_write, *([sound_write] if stream.audio else [])),
+                ffmpeg_command(stream, start, picture_write, sound_write, *player_fds),
+                pass_fds=(picture_write, *([sound_write] if stream.audio else []), *player_fds),
                 stdout=subprocess.DEVNULL,
                 stderr=self._errors,
             )
@@ -85,6 +93,7 @@ class Decoder:
             os.close(sound_read)
             raise
         finally:
+            self._player.close()
             os.close(picture_write)
             os.close(sound_write)
         self._readers = [

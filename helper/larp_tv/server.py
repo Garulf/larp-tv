@@ -20,6 +20,7 @@ from pathlib import Path
 
 from .channels import BadAddress, Channel, ChannelFile, parse_source
 from .decoder import Decoder, Stalled
+from .player import Showing
 from .schedule import Schedule
 from .youtube import Cancelled, LookupFailed, Stream, YouTube
 
@@ -160,7 +161,8 @@ class Broadcast:
         self._ahead = (url, self._lookups.submit(self._youtube.stream, url))
 
     def _play(self, stream: Stream, offset: float, schedule: Schedule | None = None) -> bool:
-        decoder = Decoder(stream, offset)
+        showing = Showing(plain(stream.title), plain(self._channel.name), stream.live, offset, stream.duration)
+        decoder = Decoder(stream, offset, showing)
         with self._lock:
             self._decoder = decoder
         if self._stopped.is_set():

@@ -48,7 +48,12 @@ def clips(tmp_path_factory):
         subprocess.run([*command, "-c:v", "ffv1", "-c:a", "pcm_s16le", str(path)], check=True)
         return str(path)
 
-    return {"red": make("red", "red", 1), "blue": make("blue", "blue", 1), "mute": make("mute", "lime", 1, sound=False)}
+    return {
+        "red": make("red", "red", 1),
+        "blue": make("blue", "blue", 1),
+        "mute": make("mute", "lime", 1, sound=False),
+        "long": make("long", "lime", 6, sound=False),
+    }
 
 
 def answer(path, title, live=False, sound=True):
