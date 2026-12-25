@@ -15,18 +15,31 @@ while [ $quiet -lt 60 ]; do
 done
 [ "$(df --output=avail -m / | tail -1)" -gt 6000 ] || { say "stopped: disk low"; exit 1; }
 "$test_dir/prepare.sh" || exit 1
-rm -f "$mods"/ViceHook.log "$mods"/tv-*.png
+rm -rf "$mods/ViceHook.log" "$test_dir/shots"; mkdir -p "$test_dir/shots"
 sink=$(pactl load-module module-null-sink sink_name=larp_tv_game rate=48000)
 trap 'systemctl --user stop larp-tv-test 2>/dev/null; pactl unload-module "$sink"' EXIT
 say "starting"
 "$test_dir/play.sh"
 began=$(date +%s)
+export XDG_RUNTIME_DIR=/run/user/$(id -u)
+taken=0
+take_pictures() {
+  local names name socket
+  mapfile -t names < <(grep -aoE "\[tv\] picture tv-[a-z0-9-]+\.png" "$mods/ViceHook.log" 2>/dev/null | cut -d" " -f3)
+  while [ $taken -lt ${#names[@]} ]; do
+    name=${names[$taken]}; taken=$((taken + 1))
+    socket=$(basename "$(ls -t "$XDG_RUNTIME_DIR"/gamescope-[0-9] | head -1)")
+    GAMESCOPE_WAYLAND_DISPLAY=$socket timeout 8 gamescopectl screenshot "$test_dir/shots/$name" >/dev/null 2>&1
+    say "picture $name through $socket"
+  done
+}
 sleep 15
 while systemctl --user is-active -q larp-tv-test; do
+  take_pictures
   if grep -aq "\[tv\] RESULT" "$mods/ViceHook.log" 2>/dev/null; then sleep 4; say "stopped: test finished"; break; fi
   if systemctl --user is-active -q larp-game-session; then say "stopped: the user is playing"; break; fi
   if [ $(($(date +%s) - began)) -gt 420 ]; then say "stopped: 7 minutes passed"; break; fi
-  sleep 2
+  sleep 0.5
 done
 systemctl --user stop larp-tv-test 2>/dev/null
 say "over"

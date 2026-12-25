@@ -33,11 +33,14 @@ static void waitForPlayer() {
 static bool findTv(game::Object& tv) {
     for (int attempt = 0; attempt < 60; ++attempt) {
         const auto props = game::objectsNear(kTv, 12.0f);
-        for (const auto& object : props)
-            if (object.model == game::kSafehouseTv || object.model == game::kHotelTv) {
-                tv = object;
-                return true;
-            }
+        bool found = false;
+        for (const auto& object : props) {
+            if (object.model != game::kSafehouseTv && object.model != game::kHotelTv) continue;
+            game::log("TV %llx at %.2f %.2f %.2f, %.1f m from the sofa's", object.model, object.position.x, object.position.y, object.position.z, game::distance(object.position, kTv));
+            if (!found || game::distance(object.position, kTv) < game::distance(tv.position, kTv)) tv = object;
+            found = true;
+        }
+        if (found && (game::distance(tv.position, kTv) < 2.0f || attempt >= 20)) return true;
         if (attempt % 20 == 19) {
             game::log("no known TV among %zu objects near the safehouse TV", props.size());
             for (const auto& o : props)
@@ -49,8 +52,35 @@ static bool findTv(game::Object& tv) {
     return false;
 }
 
-static void shot(const char* name) {
-    game::log("picture %s: request %d", name, captureScreen(name, FALSE));
+// run.sh takes the picture when it reads this line.
+static void shot(const char* name) { game::log("picture %s", name); }
+
+static uint32_t joaat(const char* text) {
+    uint32_t h = 0;
+    for (; *text; ++text) {
+        h += uint8_t(*text >= 'A' && *text <= 'Z' ? *text + 32 : *text);
+        h += h << 10;
+        h ^= h >> 6;
+    }
+    h += h << 3;
+    h ^= h >> 11;
+    return h + (h << 15);
+}
+
+// Looks at the TV from in front of it; the front is the back of the model's forward axis.
+static int lookAt(const game::Object& tv) {
+    float forward[3] = {};
+    game::read(tv.entity + 0x50, forward);
+    game::log("TV forward axis %.2f %.2f %.2f", forward[0], forward[1], forward[2]);
+    Vector3 target = tv.position, from = tv.position;
+    target.z += tv.size[2] / 2;
+    from.x -= forward[0] * 1.7f;
+    from.y -= forward[1] * 1.7f;
+    from.z = target.z + 0.15f;
+    const int camera = CAM::CREATE_CAMERA_WITH_PARAMS(joaat("DEFAULT_SCRIPTED_CAMERA"), from, Vector3{}, 50.0f, TRUE, 2);
+    CAM::POINT_CAM_AT_COORD(camera, target);
+    CAM::RENDER_SCRIPT_CAMS(TRUE, FALSE, 0, TRUE, FALSE, 0);
+    return camera;
 }
 
 static void play(Picture& picture, const Screen& screen, uint32_t frames, const char* early, const char* late) {
@@ -94,9 +124,10 @@ static void scriptMain() {
     Screen screen;
     if (!findTv(tv)) return game::log("RESULT no TV found"), shot("tv-none.png");
     game::log("TV %llx at %.2f %.2f %.2f, %.2f x %.2f x %.2f m", tv.model, tv.position.x, tv.position.y, tv.position.z, tv.size[0], tv.size[1], tv.size[2]);
+    const int camera = lookAt(tv);
     scriptWait(4000);
     shot("tv-0-before.png");
-    scriptWait(1500);
+    scriptWait(3000);
     if (!screen.attach(tv)) return game::log("RESULT the TV has no screen material we know"), screen.detach();
     if (!picture.create()) return game::log("RESULT the game made no textures"), screen.detach();
 
@@ -104,11 +135,13 @@ static void scriptMain() {
     if (screen.alive()) screen.restore();
     scriptWait(3000);
     shot("tv-3-restored.png");
-    scriptWait(1500);
-    play(picture, screen, 900, "tv-4-again.png", "tv-5-again.png");
+    scriptWait(3000);
+    play(picture, screen, 300, "tv-4-again.png", "tv-5-again.png");
     screen.detach();
     scriptWait(2000);
     picture.release();
+    CAM::RENDER_SCRIPT_CAMS(FALSE, FALSE, 0, TRUE, FALSE, 0);
+    CAM::DESTROY_CAM(camera, FALSE);
     game::log("RESULT done, textures released");
 }
 
