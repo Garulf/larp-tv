@@ -157,9 +157,8 @@ private:
     }
 
     void watch() {
-        const float away = game::distance(world::cameraAt(), tv_.position);
-        speaker_.setVolume(volume_ / 100.0f * ticks::loudness(away, range_));
-        if (!link_.connected() || away > kForget) return turnOff();
+        speaker_.setVolume(volume_ / 100.0f * ticks::loudness(game::distance(world::cameraAt(), tv_.position), range_));
+        if (!link_.connected() || game::distance(world::player(), tv_.position) > kForget) return turnOff();
         if (!screen_.alive() && !findAgain()) return;
         const ticks::TickPtr tick = speaker_.heard();
         if (tick && tick.get() != lastDrawn_) {
