@@ -1,4 +1,20 @@
-30 before
-40 menu
-70 playing
-82 closed
+20 picture before
+22 key Prior
+25 picture menu
+26 key Return
+40 picture playing
+42 key Down
+43 key Down
+44 key Return
+46 type @smartereveryday
+50 picture typed
+51 key Return
+62 picture added
+64 key Return
+78 picture third
+80 key Escape
+83 picture closed
+84 key Prior
+86 picture again
+87 key Prior
+90 picture closed-again

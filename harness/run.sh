@@ -42,21 +42,36 @@ take_pictures() {
     taken=$((taken + 1))
   done
 }
-# timed.txt is for the real build, which asks for no pictures: "<seconds after ready> <name>" a line.
+# timed.txt is for the real build, which asks for no pictures. A line: <seconds after ready> picture|key|type <what>
 ready=0
-take_timed_pictures() {
-  local at name
+follow_script() {
+  local at what rest
   [ -f "$test_dir/timed.txt" ] || return 1
   grep -aq "\[tv\] ready" "$mods/ViceHook.log" 2>/dev/null || return 1
   [ $ready -gt 0 ] || ready=$(date +%s)
-  read -r at name < <(sed -n "$((taken + 1))p" "$test_dir/timed.txt")
-  [ -n "$name" ] || return 0
-  [ $(($(date +%s) - ready)) -lt "$at" ] || { take_picture "$name.png"; taken=$((taken + 1)); }
+  read -r at what rest < <(sed -n "$((taken + 1))p" "$test_dir/timed.txt")
+  [ -n "$what" ] || return 0
+  [ $(($(date +%s) - ready)) -ge "$at" ] || return 1
+  if [ "$what" = picture ]; then take_picture "$rest.png"; else press "$what" "$rest"; fi
+  taken=$((taken + 1))
   return 1
 }
+# Each key stays down for half the delay: a deliberate press for 150 ms, a typed letter for 40 ms like a fast typist's.
+# Only to the X display gamescope made for this game, never to the desktop's.
+press() {
+  local pid display
+  pid=$(pgrep -f "[l]arp-tv.tree.*larp\.exe run" | tail -1)
+  display=$(tr '\0' '\n' < "/proc/$pid/environ" | sed -n 's/^DISPLAY=//p')
+  if [ -z "$display" ] || [ "$display" = "$(systemctl --user show-environment | sed -n 's/^DISPLAY=//p')" ]; then
+    say "no display of the game's own, $1 $2 not sent"; return
+  fi
+  DISPLAY=$display "$xdotool" "$1" --delay $([ "$1" = type ] && echo 80 || echo 300) "$2"
+  say "$1 $2 to $display"
+}
+xdotool=$(command -v xdotool || ls -d /nix/store/*-xdotool-*/bin/xdotool | head -1)
 sleep 15
 while systemctl --user is-active -q larp-tv-test; do
-  if take_timed_pictures; then say "stopped: pictures taken"; break; fi
+  if follow_script; then say "stopped: script done"; break; fi
   [ -f "$test_dir/timed.txt" ] || take_pictures
   if grep -aq "\[tv\] RESULT" "$mods/ViceHook.log" 2>/dev/null; then sleep 4; say "stopped: test finished"; break; fi
   if [ $(($(date +%s) - began)) -gt 120 ] && ! grep -aq "\[tv\] ready" "$mods/ViceHook.log" 2>/dev/null; then

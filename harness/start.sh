@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # On the build machine: copies everything to albedo and starts run.sh there when nobody uses the game.
-# Usage: harness/start.sh [real]. "real" tests the build players get, with the pad presses and the saved TV in harness/real.
+# Usage: harness/start.sh [real]. "real" tests the build players get, with the key presses and the saved TV in harness/real.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 copy=$(mktemp -d)
@@ -9,7 +9,6 @@ cp -r harness/{run.sh,prepare.sh,input.txt} "$copy/"
 if [ "${1:-}" = real ]; then
   cp build/larp-tv.asi "$copy/larp-tv.asi"
   cp harness/real/{larp-tv.ini,timed.txt} "$copy/"
-  cat harness/real/input.txt >> "$copy/input.txt"
 else
   cp build/larp-tv-selftest.asi "$copy/larp-tv.asi"
 fi
