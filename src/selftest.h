@@ -15,7 +15,7 @@ inline void type(const char* text) {
 // Looks at the TV from where the player stood when it was placed, so a TV that faces the wrong way shows its back.
 inline void film(const Television& tv) {
     static int camera = 0;
-    if (camera) return;
+    if (camera) CAM::DESTROY_CAM(camera, FALSE);
     const Vector3 player = world::player();
     Vector3 middle = tv.tv().position;
     const float away = std::max(game::distance(player, middle), 0.1f);
@@ -31,13 +31,26 @@ inline void film(const Television& tv) {
               tv.tv().position.z, player.x, player.y, player.z);
 }
 
-// Open ground, so that the TV and the camera have room.
-inline void goToTheParkingLot() {
+inline void teleport(float x, float y, float z) {
     Vector3 at{};
-    at.x = -2394.5f;
-    at.y = -5664.9f;
-    at.z = 3.9f;
+    at.x = x;
+    at.y = y;
+    at.z = z;
     ENTITY::SET_ENTITY_COORDS_NO_OFFSET(PLAYER::PLAYER_PED_ID(), at, FALSE, FALSE, FALSE, 0.0f);
+}
+
+// The game's own TV in the hotel suite; only works once the suite is loaded.
+inline void standBeforeTheHotelTv() {
+    game::Object tv;
+    if (!world::nearestTv(world::player(), 20.0f, tv)) return game::log("RESULT no TV in the hotel");
+    float forward[3] = {};
+    game::read(tv.entity + 0x50, forward);
+    teleport(tv.position.x - forward[0] * 2.2f, tv.position.y - forward[1] * 2.2f, 25.72f);
+}
+
+inline void moveTo(const Television& tv, size_t row) {
+    for (size_t at = tv.menuRow(); at < row; ++at) key(VK_DOWN);
+    for (size_t at = tv.menuRow(); at > row; --at) key(VK_UP);
 }
 
 struct Cost {
@@ -73,7 +86,7 @@ struct Step {
 };
 
 static const Step kSteps[] = {
-    {0, [](const Television&) { goToTheParkingLot(); }},
+    {0, [](const Television&) { teleport(-2394.5f, -5664.9f, 3.9f); }},  // open ground, room for the TV and the camera
     {12, [](const Television& tv) { report(tv, "start"); key(VK_PRIOR); }},
     {14, [](const Television& tv) { report(tv, "menu open"); shot("menu"); }},
     {16, [](const Television&) { key(VK_RETURN); }},  // the first channel; there is no TV, so it places one
@@ -90,9 +103,17 @@ static const Step kSteps[] = {
     {88, [](const Television& tv) { report(tv, "third channel"); shot("third"); key(VK_ESCAPE); }},
     {91, [](const Television&) { shot("closed"); }},
     {93, [](const Television&) { key(VK_PRIOR); }},
-    {94, [](const Television& tv) { key(VK_DOWN); key(VK_DOWN); key(VK_DOWN); key(VK_RETURN); report(tv, "before off"); }},
+    {94, [](const Television& tv) { moveTo(tv, 5); key(VK_RETURN); report(tv, "before off"); }},
     {97, [](const Television& tv) { report(tv, "off"); shot("off"); }},
-    {100, [](const Television&) { game::log("RESULT done"); }},
+    {98, [](const Television&) { key(VK_ESCAPE); teleport(2001.47f, 1588.82f, 25.72f); }},
+    {110, [](const Television&) { standBeforeTheHotelTv(); }},
+    {112, [](const Television& tv) { report(tv, "hotel"); key(VK_PRIOR); }},
+    {113, [](const Television& tv) { moveTo(tv, 0); key(VK_RETURN); }},
+    {114, [](const Television& tv) { film(tv); }},
+    {128, [](const Television& tv) { report(tv, "hotel TV"); shot("hotel-3"); moveTo(tv, 7); key(VK_LEFT); key(VK_LEFT); }},
+    {131, [](const Television&) { shot("hotel-1"); for (int i = 0; i < 5; ++i) key(VK_RIGHT); }},
+    {134, [](const Television& tv) { report(tv, "hotel TV brighter"); shot("hotel-6"); }},
+    {136, [](const Television&) { game::log("RESULT done"); }},
 };
 
 inline void step(const Television& tv) {

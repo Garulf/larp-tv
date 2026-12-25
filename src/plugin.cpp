@@ -1,4 +1,5 @@
 // YouTube channels on the game's TVs. The helper (helper/larp_tv) fetches them; this shows and plays what it sends.
+#include "glow.h"
 #include "link.h"
 #include <xinput.h>
 #include <utility>
@@ -16,6 +17,7 @@ public:
         : key_(configGetInt("", "key", VK_PRIOR)),
           padOpens_(configGetBool("", "pad", TRUE)),
           volume_(std::clamp(configGetInt("", "volume", 70), 0, 100)),
+          brightness_(std::clamp(configGetInt("", "brightness", 3), Glow::kLeast, Glow::kMost)),
           range_(std::clamp(configGetFloat("", "range", 25.0f), 2.0f, 200.0f)),
           link_(queue_, uint16_t(configGetInt("", "port", 47610))),
           speaker_(queue_) {
@@ -48,6 +50,7 @@ public:
     const Link& link() const { return link_; }
     const Speaker& speaker() const { return speaker_; }
     const game::Object& tv() const { return tv_; }
+    size_t menuRow() const { return menu_.selected(); }
     uint32_t picturesShown() const { return picturesShown_; }
     double msPerPicture() const { return picturesShown_ ? msDrawing_ / picturesShown_ : 0; }
 
@@ -57,7 +60,7 @@ private:
 
     MenuModel model() const {
         std::string status = link_.connected() ? link_.status() : "The TV helper is not running";
-        return {link_.channels(), url_, std::move(status), tvNear_, tvNear_ && placed_.isOneOfOurs(tv_.position), volume_};
+        return {link_.channels(), url_, std::move(status), tvNear_, tvNear_ && placed_.isOneOfOurs(tv_.position), volume_, brightness_};
     }
 
     void press(const Key& key) {
@@ -75,6 +78,8 @@ private:
             case Act::Off: turnOff(); break;
             case Act::Quieter: setVolume(volume_ - 5); break;
             case Act::Louder: setVolume(volume_ + 5); break;
+            case Act::Darker: setBrightness(brightness_ - 1); break;
+            case Act::Brighter: setBrightness(brightness_ + 1); break;
             case Act::Place: placeTv(); break;
             case Act::TakeAway: takeTvAway(); break;
             case Act::Close: closeMenu(); break;
@@ -95,6 +100,12 @@ private:
     void setVolume(int volume) {
         volume_ = std::clamp(volume, 0, 100);
         configSet("", "volume", std::to_string(volume_).c_str());
+    }
+
+    void setBrightness(int brightness) {
+        brightness_ = std::clamp(brightness, Glow::kLeast, Glow::kMost);
+        glow_ = Glow(brightness_);
+        configSet("", "brightness", std::to_string(brightness_).c_str());
     }
 
     bool placeTv() {
@@ -155,7 +166,8 @@ private:
             lastDrawn_ = tick.get();
             draw([&](uint8_t* pixels, uint32_t pitch) {
                 for (uint32_t y = 0; y < ticks::kHeight; ++y)
-                    memcpy(pixels + size_t(pitch) * y, tick->picture.data() + size_t(ticks::kWidth) * 4 * y, ticks::kWidth * 4);
+                    glow_.light(tick->picture.data() + size_t(ticks::kWidth) * 4 * y,
+                                reinterpret_cast<uint64_t*>(pixels + size_t(pitch) * y), ticks::kWidth);
             });
             ++picturesShown_;
         } else if (!tick && !lastDrawn_ && GetTickCount64() >= nextSnow_) {
@@ -197,12 +209,13 @@ private:
     }
 
     void drawSnow(uint8_t* pixels, uint32_t pitch) {
-        std::array<uint32_t, ticks::kWidth> row;
+        std::array<uint64_t, ticks::kWidth> row;
         for (uint32_t y = 0; y < ticks::kHeight; ++y) {
             if (y % 4 == 0)
                 for (uint32_t x = 0; x < ticks::kWidth; ++x) {
                     if (x % 4 == 0) noise_ = noise_ * 1664525 + 1013904223;
-                    row[x] = 0xFF000000 | (noise_ >> 25) * 0x010101;
+                    const auto grey = uint8_t(noise_ >> 24);
+                    row[x] = glow_.pixel(grey, grey, grey);
                 }
             memcpy(pixels + size_t(pitch) * y, row.data(), sizeof row);
         }
@@ -210,7 +223,7 @@ private:
 
     const int key_;
     const bool padOpens_;
-    int volume_;
+    int volume_, brightness_;
     const float range_;
     ticks::Queue queue_{14};
     Link link_;
@@ -219,6 +232,7 @@ private:
     Picture picture_;
     Screen screen_;
     Menu menu_;
+    Glow glow_{brightness_};
     game::Object tv_;
     std::string url_;
     bool tvNear_ = false;

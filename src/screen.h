@@ -4,7 +4,7 @@
 
 class Picture {
 public:
-    static constexpr uint32_t kWidth = 1280, kHeight = 720;
+    static constexpr uint32_t kWidth = 1280, kHeight = 720, kPixelBytes = 8;
 
     bool create() {
         uint8_t desc[14] = {}, zero[16] = {};
@@ -15,7 +15,7 @@ public:
         const uint16_t width = kWidth, height = kHeight;
         memcpy(desc, &width, 2);
         memcpy(desc + 2, &height, 2);
-        desc[7] = 0x1C;  // R8G8B8A8_UNORM
+        desc[7] = 0x0A;  // R16G16B16A16_FLOAT, see glow.h
         desc[8] = 0;
         for (uintptr_t& image : images_)
             image = game::function<Make>(game::Create)(0, desc, 2, 2, nullptr, 0x108, 1, zero, nullptr, nullptr);
@@ -31,7 +31,7 @@ public:
         game::MapContext map;
         map.image = images_[back];
         if (!game::function<bool (*)(game::MapContext*)>(game::Map)(&map)) return false;
-        const bool ok = map.pixels && map.rowPitch >= kWidth * 4;
+        const bool ok = map.pixels && map.rowPitch >= kWidth * kPixelBytes;
         if (ok) draw(map.pixels, map.rowPitch);
         game::function<void (*)(game::MapContext*)>(game::Unmap)(&map);
         pitch_ = map.rowPitch;

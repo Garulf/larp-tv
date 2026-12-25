@@ -11,7 +11,7 @@ struct Key {
     std::string text;
 };
 
-enum class Act { None, Watch, Remove, Add, Skip, Off, Quieter, Louder, Place, TakeAway, Close };
+enum class Act { None, Watch, Remove, Add, Skip, Off, Quieter, Louder, Darker, Brighter, Place, TakeAway, Close };
 
 struct Choice {
     Act act = Act::None;
@@ -22,7 +22,7 @@ struct MenuModel {
     std::vector<ticks::Channel> channels;
     std::string watching, status;
     bool tvNear = false, tvIsOurs = false;
-    int volume = 0;
+    int volume = 0, brightness = 0;
 };
 
 class Menu {
@@ -33,6 +33,7 @@ public:
         typing_ = false;
     }
     void close() { open_ = false; }
+    size_t selected() const { return selected_; }
 
     void update(const MenuModel& model) {
         rows_.clear();
@@ -44,6 +45,7 @@ public:
             rows_.push_back({Act::Off, "Turn the TV off", "", ""});
         }
         rows_.push_back({Act::Louder, "Volume", "< " + std::to_string(model.volume) + "% >", ""});
+        rows_.push_back({Act::Brighter, "Brightness", "< " + std::to_string(model.brightness) + " >", ""});
         rows_.push_back({Act::Place, "Place a TV where I'm looking", "", ""});
         if (model.tvIsOurs) rows_.push_back({Act::TakeAway, "Take this TV away", "", ""});
         status_ = model.status.empty() && !model.tvNear ? "No TV near you: a channel places one" : model.status;
@@ -56,8 +58,8 @@ public:
         switch (key.code) {
             case VK_UP: case VK_GAMEPAD_DPAD_UP: selected_ = (selected_ + rows_.size() - 1) % rows_.size(); break;
             case VK_DOWN: case VK_GAMEPAD_DPAD_DOWN: selected_ = (selected_ + 1) % rows_.size(); break;
-            case VK_LEFT: case VK_GAMEPAD_DPAD_LEFT: if (row.act == Act::Louder) return {Act::Quieter, ""}; break;
-            case VK_RIGHT: case VK_GAMEPAD_DPAD_RIGHT: if (row.act == Act::Louder) return {Act::Louder, ""}; break;
+            case VK_LEFT: case VK_GAMEPAD_DPAD_LEFT: return {row.act == Act::Louder ? Act::Quieter : row.act == Act::Brighter ? Act::Darker : Act::None, ""};
+            case VK_RIGHT: case VK_GAMEPAD_DPAD_RIGHT: return {row.act == Act::Louder || row.act == Act::Brighter ? row.act : Act::None, ""};
             case VK_DELETE: case VK_GAMEPAD_X: if (row.act == Act::Watch) return {Act::Remove, row.url}; break;
             case VK_ESCAPE: case VK_BACK: case VK_GAMEPAD_B: return {Act::Close, ""};
             case VK_RETURN: case VK_GAMEPAD_A:

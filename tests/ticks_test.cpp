@@ -1,3 +1,4 @@
+#include "../src/glow.h"
 #include "../src/ticks.h"
 #include <cstdio>
 #include <cstdlib>
@@ -116,6 +117,17 @@ static void channelsAreRead() {
     CHECK(parseChannels("").empty());
 }
 
+static void picturesGlow() {
+    CHECK(Glow::toHalf(0) == 0 && Glow::toHalf(1) == 0x3C00 && Glow::toHalf(0.5f) == 0x3800);
+    CHECK(Glow::toHalf(3) == 0x4200 && Glow::toHalf(1.99999f) == 0x4000);
+    CHECK(Glow(1).pixel(255, 0, 255) == 0x3C003C0000003C00);
+    CHECK(Glow(3).pixel(0, 255, 0) == 0x3C00000042000000);
+    const uint8_t rgba[] = {255, 0, 0, 255, 0, 0, 255, 255};
+    uint64_t out[2];
+    Glow(1).light(rgba, out, 2);
+    CHECK(out[0] == 0x3C00000000003C00 && out[1] == 0x3C003C0000000000);
+}
+
 int main() {
     ticksArriveInOrderAndOldOnesAreSkipped();
     brokenMessagesEndTheConnection();
@@ -124,5 +136,6 @@ int main() {
     aTickMayOutliveTheQueue();
     soundFadesWithDistance();
     channelsAreRead();
-    std::puts("ticks: 7 tests passed");
+    picturesGlow();
+    std::puts("ticks: 8 tests passed");
 }
