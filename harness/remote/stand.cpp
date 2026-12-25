@@ -1,5 +1,15 @@
 // Test only: stands before the TV of the apartment the story uses in chapter 3, for a test of the game's own remote with the build players get.
+#include <string>
 #include "world.h"
+
+static HMODULE me_;
+
+static std::string besideMe(const char* name) {
+    char path[MAX_PATH] = {};
+    GetModuleFileNameA(me_, path, sizeof path);
+    const std::string whole = path;
+    return whole.substr(0, whole.rfind('\\') + 1) + name;
+}
 
 static void goTo(float x, float y, float z) {
     Vector3 at{};
@@ -34,15 +44,19 @@ static void scriptMain() {
     }
     standAt(tv);
     game::log("standing before the TV %016llx", static_cast<unsigned long long>(tv.model));
+    const std::string again = besideMe("stand-again.txt");
     for (;; scriptWait(200))
-        if (DeleteFileA("mods\\stand-again.txt") && world::nearestTv(world::player(), 20.0f, tv)) {
+        if (DeleteFileA(again.c_str()) && world::nearestTv(world::player(), 20.0f, tv)) {
             standAt(tv);
             game::log("standing again");
         }
 }
 
 BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
-    if (reason == DLL_PROCESS_ATTACH) scriptRegister(module, scriptMain);
+    if (reason == DLL_PROCESS_ATTACH) {
+        me_ = module;
+        scriptRegister(module, scriptMain);
+    }
     if (reason == DLL_PROCESS_DETACH) scriptUnregister(module);
     return TRUE;
 }
