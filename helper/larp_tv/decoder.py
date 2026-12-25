@@ -4,6 +4,7 @@ import contextlib
 import fcntl
 import os
 import queue
+import re
 import subprocess
 import tempfile
 import threading
@@ -124,7 +125,7 @@ class Decoder:
         if self._errors.closed:
             return ""
         self._errors.seek(0)
-        return self._errors.read()[-500:].decode(errors="replace").strip()
+        return re.sub(r"https?://\S+", "<address>", self._errors.read().decode(errors="replace")).strip()[-500:]
 
     def close(self) -> None:
         self._closed.set()

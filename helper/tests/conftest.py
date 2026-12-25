@@ -10,6 +10,11 @@ FAKE = """
 import json, pathlib, sys, time
 answers = json.loads(pathlib.Path({answers!r}).read_text())
 answer = answers.get(sys.argv[-1])
+if isinstance(answer, list):  # a new answer each time
+    asked = pathlib.Path({answers!r} + ".asked")
+    count = len(asked.read_text()) if asked.exists() else 0
+    asked.write_text("x" * (count + 1))
+    answer = answer[min(count, len(answer) - 1)]
 if answer == "hang":
     time.sleep(60)
 if answer is None:

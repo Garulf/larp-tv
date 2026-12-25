@@ -90,6 +90,19 @@ def test_uploads_follow_each_other_and_can_be_skipped(station, clips):
         pass
 
 
+def test_a_refused_address_is_looked_up_again(station, clips):
+    watch = "https://www.youtube.com/watch?v="
+    uploads = {"entries": [{"id": "red", "title": "Red", "duration": 60}, {"id": "blue", "title": "Blue", "duration": 60}]}
+    answers = {
+        f"{BASE}/videos": uploads,
+        f"{watch}red": [answer("/gone.mkv", "Red"), answer(clips["red"], "Red")],
+        f"{watch}blue": answer(clips["blue"], "Blue"),
+    }
+    viewer = Viewer(station(answers))
+    viewer.say(f"tune 1 {BASE}")
+    assert color(viewer.hear(TICK, 1)) == RED
+
+
 def test_flipping_ends_the_old_channel(station, clips):
     other = "https://www.youtube.com/watch?v=aaaaaaaaaaa"
     answers = {f"{BASE}/live": answer(clips["red"], "On air", live=True), other: answer(clips["mute"], "Mute", sound=False)}

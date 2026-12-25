@@ -134,8 +134,11 @@ class Broadcast:
         while not self._stopped.is_set() and failures < FAILURES:
             item, offset = schedule.on_air(time.time())
             try:
-                stream = self._looked_up(item.url)
-                played = self._play(stream, offset if offset > 5 else 0, schedule)
+                offset = offset if offset > 5 else 0
+                played = self._play(self._looked_up(item.url), offset, schedule)
+                if not played and not self._skip and not self._stopped.is_set():
+                    # YouTube turns an address down now and then. A new one mostly works.
+                    played = self._play(self._youtube.stream(item.url), offset, schedule)
             except LookupFailed as reason:
                 log.info("%s: %s", item.title, reason)
                 played = False
