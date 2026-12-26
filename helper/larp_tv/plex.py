@@ -25,6 +25,7 @@ LEAN = {
 }
 # Plex converts for a kind of player it knows. A browser gets H.264 without HDR.
 PLAYER = {"X-Plex-Client-Identifier": "larp-tv", "X-Plex-Product": "larp-tv", "X-Plex-Platform": "Chrome"}
+FILE_NAME = re.compile(r"\S+\.S\d+E\d+\.\S+", re.IGNORECASE)  # the title of an episode Plex knows nothing about
 CONVERT = "/video/:/transcode/universal/"
 
 
@@ -230,7 +231,8 @@ def _episodes(entry: dict) -> str:
 def _item(entry: dict) -> Item:
     title = entry["title"]
     if show := entry.get("grandparentTitle"):
-        title = f"{show} S{entry.get('parentIndex', 0):02}E{entry.get('index', 0):02} {title}"
+        title = "" if FILE_NAME.fullmatch(title) else f" {title}"
+        title = f"{show} S{entry.get('parentIndex', 0):02}E{entry.get('index', 0):02}{title}"
     elif year := entry.get("year"):
         title = title if re.search(r"\(\d{4}\)$", title) else f"{title} ({year})"
     # A film's thumb is its poster, which is upright. An episode's is a scene from it.

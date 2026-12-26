@@ -6,7 +6,7 @@ from conftest import TOKEN
 
 from larp_tv.channels import parse_source
 from larp_tv.decoder import SILENCE, Decoder, input_list
-from larp_tv.plex import Plex
+from larp_tv.plex import Plex, _item
 from larp_tv.stream import Cancelled, LookupFailed
 
 
@@ -126,3 +126,16 @@ def test_evening_out_the_loudness_does_not_hold_up_the_picture(plex):
     playing.close()
     assert waited < 10  # it takes minutes when picture and sound wait for each other
     assert SILENCE not in sounds[15:]
+
+
+def test_a_file_name_is_no_title():
+    entry = {"ratingKey": "1", "grandparentTitle": "House", "parentIndex": 1, "index": 15}
+    assert _item({**entry, "title": "House.S01E15.1080p.BluRay.x265-RARBG"}).title == "House S01E15"
+    assert _item({**entry, "title": "Mob Rules"}).title == "House S01E15 Mob Rules"
+
+
+def test_a_film_shows_its_wide_picture_and_an_episode_its_scene():
+    entry = {"ratingKey": "1", "title": "X", "art": "/art", "thumb": "/thumb"}
+    assert _item({**entry, "type": "movie"}).picture == "/art"
+    assert _item({**entry, "type": "episode"}).picture == "/thumb"
+    assert _item({"ratingKey": "1", "title": "X"}).picture == ""
