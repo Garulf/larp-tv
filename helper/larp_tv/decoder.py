@@ -11,7 +11,7 @@ import threading
 from collections.abc import Iterator
 
 from . import player
-from .youtube import Input, Stream
+from .stream import Input, Stream
 
 WIDTH, HEIGHT, FPS = 1280, 720, 30
 SAMPLE_RATE = 48000

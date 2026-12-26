@@ -1,5 +1,5 @@
 from larp_tv.schedule import Schedule
-from larp_tv.youtube import Item
+from larp_tv.stream import Item
 
 A, B = Item("a", "A", 100), Item("b", "B", 50)
 

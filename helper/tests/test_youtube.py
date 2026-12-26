@@ -6,7 +6,8 @@ from conftest import answer
 
 from larp_tv.channels import parse_source
 from larp_tv.decoder import ffmpeg_command
-from larp_tv.youtube import Cancelled, Input, LookupFailed, Stream, read_items, read_stream
+from larp_tv.stream import Cancelled, Input, LookupFailed, Stream
+from larp_tv.youtube import read_items, read_stream
 
 BASE = "https://www.youtube.com/@xyz"
 

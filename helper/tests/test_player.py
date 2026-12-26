@@ -4,7 +4,7 @@ import pytest
 
 from larp_tv.decoder import Decoder
 from larp_tv.player import SHOWN_SECONDS, Showing, clock, script
-from larp_tv.youtube import Input, Stream
+from larp_tv.stream import Input, Stream
 
 VIDEO = Showing("A title", "A channel", live=False, position=59.4, duration=3700)
 

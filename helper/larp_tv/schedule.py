@@ -1,6 +1,6 @@
 """A channel that is not live plays its uploads in turn, on a clock that also runs while nobody watches."""
 
-from .youtube import Item
+from .stream import Item
 
 
 class Schedule:

@@ -22,7 +22,8 @@ from .channels import BadAddress, Channel, ChannelFile, parse_source
 from .decoder import Decoder, Stalled
 from .player import Showing
 from .schedule import Schedule
-from .youtube import Cancelled, LookupFailed, Stream, YouTube
+from .stream import Cancelled, LookupFailed, Stream
+from .youtube import YouTube
 
 HELLO = b"larp-tv 1"
 PORT = 47610
