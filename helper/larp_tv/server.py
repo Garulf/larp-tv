@@ -2,8 +2,13 @@
 
 The plugin connects, says HELLO and sends one command a line:
   list | tune GENERATION URL | stop GENERATION | next GENERATION | add TEXT | remove URL
+  videos URL | play GENERATION VIDEO URL | pictures VIDEO...
+URL is a channel's address and VIDEO that of a programme on it. Each "pictures" replaces the one before.
 It gets messages: a header (type, generation, length) and the content.
   L  the channels, one a line: url TAB name        S  a status line for the menu
+  V  what a channel has to choose from: its url, then a line for each programme, VIDEO TAB seconds TAB title,
+     or one line with "!" and why there is nothing
+  P  a preview picture: VIDEO, a line break, and 192 x 108 pixels of BGRA, or nothing when it has none
   T  a tick: SOUND_BYTES of s16le stereo, then PICTURE_BYTES of RGBA
 A tick or status of an older generation than the plugin's last tune or stop is dropped there.
 """
@@ -18,20 +23,22 @@ from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 
+from .catalogue import Catalogue
 from .channels import BadAddress, Channel, ChannelFile, parse_source
 from .decoder import FPS, Decoder, Stalled
 from .player import Showing
 from .plex import Plex
 from .schedule import PLANNED_SECONDS, Schedule, by_the_clock
-from .stream import Cancelled, LookupFailed, Stream
+from .stream import Cancelled, Item, LookupFailed, Stream
 from .youtube import YouTube
 
 HELLO = b"larp-tv 1"
 PORT = 47610
 HEADER = struct.Struct("<4sII")
-LIST, STATUS, TICK = b"L\0\0\0", b"S\0\0\0", b"T\0\0\0"
-MAX_LINE = 2048
+LIST, STATUS, TICK, VIDEOS, PICTURE = (kind + b"\0\0\0" for kind in (b"L", b"S", b"T", b"V", b"P"))
+MAX_LINE = 4096
 FAILURES = 3
+PICTURES_AT_ONCE = 4
 READY_SECONDS = 10  # how long before the end of a programme the next one is started
 
 log = logging.getLogger("larp-tv")
@@ -64,12 +71,15 @@ class Broadcast:
         self,
         channel: Channel,
         stations: Stations,
+        catalogue: Catalogue,
         youtube: YouTube,
         plex: Plex,
         send: Callable[..., None],
         status: Callable[[str], None],
+        chosen: Item | None = None,
     ):
         self._channel, self._stations, self._youtube, self._plex = channel, stations, youtube, plex
+        self._catalogue, self._chosen = catalogue, chosen
         self._send, self._status = send, status
         self._stopped = threading.Event()
         self._decoder: Decoder | None = None
@@ -119,6 +129,11 @@ class Broadcast:
 
     def _play_one(self) -> bool:
         source, schedule = self._channel.source, None
+        chosen, self._chosen = self._chosen, None
+        if chosen:
+            schedule = self._schedule() or Schedule([chosen], time.time())
+            schedule.play(chosen, time.time())
+            return self._play_programmes(schedule)
         if source.kind == "video":
             return self._play(self._youtube.stream(source.url), None, 0)
         if source.kind == "channel":
@@ -136,7 +151,7 @@ class Broadcast:
         source = self._channel.source
         if schedule := self._stations.get(source.url):
             return schedule
-        items = self._plex.items(source) if self._on_plex else self._youtube.items(source)
+        items = self._catalogue.programmes(self._channel, self._youtube, self._plex)
         if not items:
             return None
         now = time.time()
@@ -251,10 +266,14 @@ class Session:
         connection: socket.socket,
         channels: ChannelFile,
         stations: Stations,
+        catalogue: Catalogue,
         youtube: Callable[[], YouTube],
         plex: Callable[[], Plex],
     ):
         self._connection, self._channels, self._stations = connection, channels, stations
+        self._catalogue = catalogue
+        self._pictures = ThreadPoolExecutor(max_workers=PICTURES_AT_ONCE)
+        self._wanted: list[str] = []
         self._youtube, self._plex = youtube, plex
         self._sending = threading.Lock()
         self._broadcast: Broadcast | None = None
@@ -271,6 +290,7 @@ class Session:
             log.info("connection lost: %s", reason)
         finally:
             self._stop()
+            self._pictures.shutdown(wait=False, cancel_futures=True)
             self._connection.close()
 
     def _lines(self):
@@ -285,6 +305,15 @@ class Session:
         elif command == "tune":
             generation, _, url = rest.partition(" ")
             self._tune(int(generation), url)
+        elif command == "play":
+            generation, video, url = rest.split(" ", 2)
+            self._tune(int(generation), url, video)
+        elif command == "videos":
+            threading.Thread(target=self._list_videos, args=(rest,), daemon=True).start()
+        elif command == "pictures":
+            self._wanted = rest.split()
+            for video in self._wanted:
+                self._pictures.submit(self._send_picture, video)
         elif command == "stop":
             self._stop()
             self._generation = int(rest)
@@ -297,19 +326,24 @@ class Session:
             self._channels.remove(rest)
             self._send_channels()
 
-    def _tune(self, generation: int, url: str) -> None:
+    def _tune(self, generation: int, url: str, video: str = "") -> None:
         self._stop()
         self._generation = generation
         channel = self._channels.find(url)
         if not channel:
             return self._status(generation, "That channel is not on the list any more")
+        chosen = self._catalogue.item(video)
+        if video and not chosen:
+            return self._status(generation, "That video is not on the list any more")
         self._broadcast = Broadcast(
             channel,
             self._stations,
+            self._catalogue,
             self._youtube(),
             self._plex(),
             lambda kind, *parts: self._send(kind, generation, *parts),
             lambda text: self._status(generation, text),
+            chosen,
         )
         self._broadcast.start()
 
@@ -332,6 +366,33 @@ class Session:
         except OSError as reason:
             log.info("add %r: %s", text, reason)
 
+    def _list_videos(self, url: str) -> None:
+        channel = self._channels.find(url)
+        lines = []
+        try:
+            for item in self._catalogue.programmes(channel, self._youtube(), self._plex()) if channel else []:
+                lines.append(f"{item.url}\t{item.duration:.0f}\t{plain(item.title)}")
+        except LookupFailed as reason:
+            log.info("videos of %s: %s", url, reason)
+            lines = [f"!{plain(str(reason))}"]
+        self._try_to_send(VIDEOS, "\n".join([url, *lines]).encode())
+
+    def _send_picture(self, video: str) -> None:
+        if video not in self._wanted:
+            return
+        try:
+            picture = self._catalogue.picture(video, self._youtube(), self._plex())
+        except LookupFailed as reason:
+            log.info("picture of %s: %s", video, reason)
+            picture = b""
+        self._try_to_send(PICTURE, video.encode() + b"\n", picture)
+
+    def _try_to_send(self, kind: bytes, *parts: bytes) -> None:
+        try:
+            self._send(kind, 0, *parts)
+        except OSError as reason:
+            log.info("connection lost: %s", reason)
+
     def _send_channels(self) -> None:
         listing = "\n".join(f"{c.source.url}\t{plain(c.name)}" for c in self._channels.load())
         self._send(LIST, 0, listing.encode())
@@ -347,14 +408,14 @@ class Session:
 
 
 def serve(listener: socket.socket, channels: ChannelFile, youtube: Callable[[], YouTube], plex: Callable[[], Plex]) -> None:
-    stations = Stations()
+    stations, catalogue = Stations(), Catalogue()
     while True:
         try:
             connection, _ = listener.accept()
         except OSError:
             return
         connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        threading.Thread(target=Session(connection, channels, stations, youtube, plex).run, daemon=True).start()
+        threading.Thread(target=Session(connection, channels, stations, catalogue, youtube, plex).run, daemon=True).start()
 
 
 def main() -> None:

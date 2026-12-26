@@ -3,6 +3,7 @@
 import json
 import subprocess
 import threading
+from urllib.request import urlopen
 
 from .channels import Source
 from .stream import Cancelled, Input, Item, LookupFailed, Stream
@@ -19,6 +20,8 @@ FORMAT = "/".join(
 )
 UPLOADS = 30
 LOOKUP_SECONDS = 60
+PICTURE = "https://i.ytimg.com/vi/{}/mqdefault.jpg"
+PICTURE_SECONDS = 10
 
 
 class YouTube:
@@ -66,6 +69,14 @@ class YouTube:
         info = self._ask("--flat-playlist", "--playlist-end", "1", source.url)
         return info.get("channel" if source.kind == "channel" else "title") or info.get("title") or source.url
 
+    def picture(self, item: Item) -> bytes:
+        """The preview picture's file."""
+        try:
+            with urlopen(item.picture, timeout=PICTURE_SECONDS) as answer:
+                return answer.read()
+        except (OSError, ValueError):
+            raise LookupFailed("YouTube gave no picture") from None
+
     def _list(self, url: str) -> dict:
         return self._ask("--flat-playlist", "--playlist-end", str(UPLOADS), url)
 
@@ -103,7 +114,12 @@ def last_error(text: str) -> str:
 
 def read_items(info: dict) -> list[Item]:
     return [
-        Item(f"https://www.youtube.com/watch?v={entry['id']}", entry.get("title") or "", float(entry["duration"]))
+        Item(
+            f"https://www.youtube.com/watch?v={entry['id']}",
+            entry.get("title") or "",
+            float(entry["duration"]),
+            PICTURE.format(entry["id"]),
+        )
         for entry in info.get("entries") or []
         if entry and entry.get("duration")
     ]

@@ -17,6 +17,7 @@ class Item:
     url: str
     title: str
     duration: float
+    picture: str = ""  # where its preview picture is, as whoever lists it can fetch it
 
 
 @dataclass(frozen=True)
