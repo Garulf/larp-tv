@@ -24,6 +24,7 @@ public:
     void draw(Canvas& canvas, const Pages& pages, const Foot& foot, uint64_t now, const std::function<const Preview*(const std::string&)>& preview) const {
         canvas.box({0, 0, kWidth, kHeight}, kBack);
         drawHead(canvas, pages);
+        if (pages.onLink()) return drawLink(canvas, pages.app());
         if (pages.onControls()) return drawControls(canvas, *pages.casting(), pages.button(), preview(pages.casting()->video));
         const int high = rowHeight(pages.inChannel());
         const size_t shown = rowsShown(pages.inChannel()), count = pages.rows().size();
@@ -59,7 +60,7 @@ private:
         canvas.box({0, 0, kWidth, kListTop - 8}, kBar);
         static const auto small = smallIcon();
         canvas.picture({kSide, 26, kIcon, kIcon}, small.data(), kIcon / 2.0f);
-        canvas.text(pages.onControls() ? "Casting to TV" : pages.inChannel() ? pages.title() : "Channels", {kSide + kIcon + 18, 20, kWidth - kIcon - 2 * kSide - 18, 68}, 38, kWhite);
+        canvas.text(pages.onLink() ? "Your real phone" : pages.onControls() ? "Casting to TV" : pages.inChannel() ? pages.title() : "Channels", {kSide + kIcon + 18, 20, kWidth - kIcon - 2 * kSide - 18, 68}, 38, kWhite);
     }
 
     static void drawChannel(Canvas& canvas, const Pages::Row& row, const Canvas::Box& at) {
@@ -72,7 +73,7 @@ private:
             canvas.text(firstLetter(row.label), {at.x + 14, middle - 25, 50, 50}, 28, kWhite, Canvas::Align::Centre);
         }
         canvas.text(row.label, {at.x + 80, at.y, at.width - 80 - (row.isOn ? 84 : 14), at.height}, 29, row.kind == Pages::Kind::Channel ? kWhite : kSoft);
-        if (row.isOn) drawOn(canvas, at.x + at.width - 74, middle - 15);
+        if (row.isOn) drawTag(canvas, at.x + at.width - 74, middle - 15, row.kind == Pages::Kind::Link ? "LINKED" : "ON TV");
     }
 
     static void drawVideo(Canvas& canvas, const Pages::Row& row, const Canvas::Box& at, const std::function<const Preview*(const std::string&)>& preview) {
@@ -90,7 +91,19 @@ private:
             canvas.text(time, {picture.x + picture.width - wide - 6, picture.y + picture.height - 32, wide, 26}, 19, kWhite, Canvas::Align::Centre);
         }
         canvas.text(row.label, {words.x, words.y, words.width, row.isOn ? 74 : words.height}, 23, kWhite, Canvas::Align::Left, true);
-        if (row.isOn) drawOn(canvas, words.x, words.y + words.height - 30);
+        if (row.isOn) drawTag(canvas, words.x, words.y + words.height - 30, "ON TV");
+    }
+
+    static void drawLink(Canvas& canvas, const AppLink& app) {
+        canvas.text("Cast to this TV from the YouTube app on your real phone.", {kMargin, 150, kInside, 110}, 29, kWhite, Canvas::Align::Left, true);
+        canvas.text("In the app: the cast icon, then Add a device.", {kMargin, 270, kInside, 80}, 25, kSoft, Canvas::Align::Left, true);
+        canvas.box({kMargin, 380, kInside, 150}, kBar, 14);
+        const std::string code = grouped(app.code), words = !app.problem.empty() ? app.problem : code.empty() ? "Asking YouTube..." : code;
+        canvas.text(words, {kMargin + 12, code.empty() ? 420 : 380, kInside - 24, code.empty() ? 80 : 150}, code.empty() ? 25 : 48, kWhite, Canvas::Align::Centre, code.empty());
+        canvas.text("The code is good for five minutes. The app remembers this TV after that.", {kMargin, 556, kInside, 80}, 23, kSoft, Canvas::Align::Left, true);
+        if (app.phones.empty()) return;
+        canvas.text("Linked now", {kMargin, 690, kInside, 30}, 23, kRed);
+        canvas.text(app.phones, {kMargin, 726, kInside, 120}, 29, kWhite, Canvas::Align::Left, true);
     }
 
     static void drawControls(Canvas& canvas, const Casting& casting, size_t chosen, const Preview* preview) {
@@ -158,9 +171,9 @@ private:
         return pixels;
     }
 
-    static void drawOn(Canvas& canvas, int x, int y) {
-        canvas.box({x, y, 64, 30}, kRed, 6);
-        canvas.text("ON TV", {x, y, 64, 30}, 17, kWhite, Canvas::Align::Centre);
+    static void drawTag(Canvas& canvas, int x, int y, const char* words) {
+        canvas.box({x - 3, y, 70, 30}, kRed, 6);
+        canvas.text(words, {x - 3, y, 70, 30}, 17, kWhite, Canvas::Align::Centre);
     }
 
     static void drawSpinner(Canvas& canvas, uint64_t now) {

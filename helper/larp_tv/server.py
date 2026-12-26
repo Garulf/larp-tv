@@ -3,13 +3,20 @@
 The plugin connects, says HELLO and sends one command a line:
   list | tune GENERATION URL | stop GENERATION | next GENERATION | add TEXT | remove URL
   videos URL | cast GENERATION SECONDS VIDEO URL | pictures VIDEO...
+  casting STATE POSITION DURATION VOLUME [VIDEO] | refused | code
 URL is a channel's address and VIDEO that of a video on it. Each "pictures" replaces the one before.
 "cast" plays that one video from SECONDS on. To pause, the plugin says "stop", and casts again to go on.
+A video that YouTube's own app sent is cast with its own address as URL. For the app the plugin says about once a second what
+the TV shows of a cast ("casting", STATE is none, loading, playing or paused), and that no TV is near for what was sent
+("refused"). "code" asks for a code to link the app with.
 It gets messages: a header (type, generation, length) and the content.
   L  the channels, one a line: url TAB name        S  a status line for the menu
   V  what a channel has to choose from: its url, then a line for each programme, VIDEO TAB seconds TAB title,
      or one line with "!" and why there is nothing
   E  a cast is over: nothing when the video ended, or why it could not be played
+  C  a command from YouTube's app, words split by TABs: play VIDEO SECONDS | pause | resume | seek SECONDS | stop |
+     volume PERCENT, and what the helper has found out about a video that the app sent: about VIDEO SECONDS WHOSE TITLE
+  K  how the link to the app stands, two lines: the linked phones, and the code or "!" and why there is none
   P  a preview picture: VIDEO, a line break, and 192 x 108 pixels of BGRA, or nothing when it has none
   T  a tick: SOUND_BYTES of s16le stereo, then PICTURE_BYTES of RGBA
 A tick or status of an older generation than the plugin's last tune or stop is dropped there.
@@ -27,23 +34,27 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
+from .app_link import AppLink, AppSettings
 from .catalogue import Catalogue
-from .channels import BadAddress, Channel, ChannelFile, parse_source
+from .channels import BadAddress, Channel, ChannelFile, Source, parse_source
 from .decoder import FPS, Decoder, Stalled
+from .lounge import NoAnswer
 from .player import Showing
 from .plex import Plex
+from .receiver import WATCH, Playing
 from .schedule import PLANNED_SECONDS, Schedule, by_the_clock
 from .stream import Cancelled, Item, LookupFailed, Stream
-from .youtube import YouTube
+from .youtube import YouTube, guest
 
 HELLO = b"larp-tv 1"
 PORT = 47610
 HEADER = struct.Struct("<4sII")
-LIST, STATUS, TICK, VIDEOS, PICTURE, ENDED = (kind + b"\0\0\0" for kind in (b"L", b"S", b"T", b"V", b"P", b"E"))
+LIST, STATUS, TICK, VIDEOS, PICTURE, ENDED, COMMAND, LINK = (bytes([kind, 0, 0, 0]) for kind in b"LSTVPECK")
 MAX_LINE = 4096
 FAILURES = 3
 PICTURES_AT_ONCE = 4
 READY_SECONDS = 10  # how long before the end of a programme the next one is started
+WAITING_SECONDS = 0.8  # the end of a video is still in the game when the helper has sent it
 KEPT_SECONDS = 3 * 3600  # YouTube's addresses of a video work for about six hours
 
 log = logging.getLogger("larp-tv")
@@ -89,6 +100,8 @@ class Cast:
     item: Item
     offset: float
     last: LastCast
+    goes_on: Callable[[], bool] = lambda: False  # when it has ended: True if the next of the app's queue follows
+    is_guest: bool = False  # sent by YouTube's app
 
 
 class Broadcast:
@@ -162,25 +175,33 @@ class Broadcast:
                 reason = "the video could not be played"
         except (Cancelled, LookupFailed, OSError, RuntimeError) as problem:
             reason = str(problem)
-        if self._stopped.is_set():
-            return
         if reason:
-            log.info("%s: %s", self._cast.item.title, reason)
+            log.info("%s: %s", self._cast.item.title or self._cast.item.url, reason)
+        if self._stopped.wait(WAITING_SECONDS if self._cast.is_guest else 0) or self._cast.goes_on():
+            return
         with contextlib.suppress(OSError):
             self._send(ENDED, plain(reason).encode())
 
     def _play_cast(self, cast: Cast) -> bool:
         kept = cast.last.get(cast.item.url)
-        if kept and self._play(kept, None, cast.offset):
+        if kept and self._show_cast(cast, kept):
             return True
         for _ in range(2):  # YouTube turns an address down now and then. A new one mostly works.
             if self._stopped.is_set() or self._skip:
                 break
             stream = self._youtube.stream(cast.item.url)
             cast.last.keep(cast.item.url, stream)
-            if self._play(stream, None, cast.offset):
+            if self._show_cast(cast, stream):
                 return True
         return self._skip
+
+    def _show_cast(self, cast: Cast, stream: Stream) -> bool:
+        if cast.is_guest:
+            self._send(
+                COMMAND,
+                "\t".join(("about", cast.item.url, f"{stream.duration:.0f}", plain(stream.by), plain(stream.title))).encode(),
+            )
+        return self._play(stream, None, 0 if stream.live else cast.offset)
 
     def _play_one(self) -> bool:
         source, schedule = self._channel.source, None
@@ -269,7 +290,8 @@ class Broadcast:
         self._finish(stream)
 
     def _play(self, stream: Stream, ready: Decoder | None, offset: float, schedule: Schedule | None = None) -> bool:
-        showing = Showing(plain(stream.title), plain(self._channel.name), stream.live, offset, stream.duration)
+        whose = stream.by if self._cast and self._cast.is_guest else self._channel.name
+        showing = Showing(plain(stream.title), plain(whose), stream.live, offset, stream.duration)
         try:
             decoder = ready or Decoder(stream, offset, None if self._on_plex else showing)
             return self._show(stream, decoder, offset, schedule)
@@ -319,8 +341,11 @@ class Session:
         catalogue: Catalogue,
         youtube: Callable[[], YouTube],
         plex: Callable[[], Plex],
+        app: AppSettings | None,
     ):
         self._connection, self._channels, self._stations = connection, channels, stations
+        self._app = AppLink(app, self._command, self._show_linked) if app else None
+        self._phones, self._code = "", ""
         self._catalogue = catalogue
         self._pictures = ThreadPoolExecutor(max_workers=PICTURES_AT_ONCE)
         self._wanted: list[str] = []
@@ -335,12 +360,16 @@ class Session:
             lines = self._lines()
             if next(lines, None) != HELLO.decode():
                 return
+            if self._app:
+                self._app.start()
             for line in lines:
                 self._obey(line)
         except OSError as reason:
             log.info("connection lost: %s", reason)
         finally:
             self._stop()
+            if self._app:
+                self._app.stop()
             self._pictures.shutdown(wait=False, cancel_futures=True)
             self._connection.close()
 
@@ -365,6 +394,15 @@ class Session:
             self._wanted = rest.split()
             for video in self._wanted:
                 self._pictures.submit(self._send_picture, video)
+        elif command == "casting" and self._app:
+            state, position, duration, volume, *video = rest.split()
+            self._app.receiver.show(
+                Playing(state, float(position), float(duration), int(volume), "".join(video).removeprefix(WATCH))
+            )
+        elif command == "refused" and self._app:
+            self._app.receiver.refused()
+        elif command == "code":
+            threading.Thread(target=self._send_code, daemon=True).start()
         elif command == "stop":
             self._stop()
             self._generation = int(rest)
@@ -388,10 +426,36 @@ class Session:
     def _start_cast(self, generation: int, seconds: float, video: str, url: str) -> None:
         self._stop()
         self._generation = generation
-        channel, item = self._channels.find(url), self._catalogue.item(video)
+        is_guest = url == video
+        channel = Channel("YouTube", Source("video", url)) if is_guest else self._channels.find(url)
+        item = self._catalogue.item(video)
         if not channel or not item:
             return self._send(ENDED, generation, b"it is not on the list any more")
-        self._start(generation, channel, Cast(item, seconds, self._last_cast))
+        self._start(generation, channel, Cast(item, seconds, self._last_cast, lambda: self._goes_on_after(video), is_guest))
+
+    def _goes_on_after(self, video: str) -> bool:
+        return bool(self._app) and self._app.receiver.goes_on_after(video.removeprefix(WATCH))
+
+    def _command(self, *words: str | int) -> None:
+        """From YouTube's app to the TV."""
+        if words[0] == "play":
+            self._catalogue.let_in(guest(words[1]))
+        self._try_to_send(COMMAND, "\t".join(map(str, words)).encode())
+
+    def _show_linked(self, phones: list[str]) -> None:
+        self._phones = plain(", ".join(phones))
+        self._send_link()
+
+    def _send_code(self) -> None:
+        try:
+            self._code = self._app.code() if self._app else "!The link to YouTube's app is switched off"
+        except (NoAnswer, OSError) as reason:
+            log.info("no code for YouTube's app: %s", reason)
+            self._code = f"!{plain(str(reason))}"
+        self._send_link()
+
+    def _send_link(self) -> None:
+        self._try_to_send(LINK, f"{self._phones}\n{self._code}".encode())
 
     def _start(self, generation: int, channel: Channel, cast: Cast | None = None) -> None:
         self._broadcast = Broadcast(
@@ -465,7 +529,13 @@ class Session:
                 self._connection.sendall(part)
 
 
-def serve(listener: socket.socket, channels: ChannelFile, youtube: Callable[[], YouTube], plex: Callable[[], Plex]) -> None:
+def serve(
+    listener: socket.socket,
+    channels: ChannelFile,
+    youtube: Callable[[], YouTube],
+    plex: Callable[[], Plex],
+    app: AppSettings | None = None,
+) -> None:
     stations, catalogue = Stations(), Catalogue()
     while True:
         try:
@@ -473,16 +543,21 @@ def serve(listener: socket.socket, channels: ChannelFile, youtube: Callable[[], 
         except OSError:
             return
         connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        threading.Thread(target=Session(connection, channels, stations, catalogue, youtube, plex).run, daemon=True).start()
+        session = Session(connection, channels, stations, catalogue, youtube, plex, app)
+        threading.Thread(target=session.run, daemon=True).start()
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="larp-tv", description="Feeds YouTube and Plex channels to the TVs in the game.")
     parser.add_argument("--port", type=int, default=PORT)
     parser.add_argument("--channels", type=Path, default=Path.home() / ".config/larp-tv/channels.txt")
+    parser.add_argument("--tv-name", default="Vice City TV", help="what YouTube's own app calls the TV")
+    parser.add_argument("--cast-icon", type=int, default=0, metavar="PORT", help="show the TV behind the app's cast icon too")
+    parser.add_argument("--no-app", action="store_true", help="don't let YouTube's own app link to the TV")
     options = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     channels = ChannelFile(options.channels)
     log.info("%d channels in %s, port %d", len(channels.load()), options.channels, options.port)
     settings = options.channels.with_name("plex.txt")
-    serve(socket.create_server(("127.0.0.1", options.port)), channels, YouTube, lambda: Plex(settings))
+    app = None if options.no_app else AppSettings(options.channels.with_name("screen.json"), options.tv_name, options.cast_icon)
+    serve(socket.create_server(("127.0.0.1", options.port)), channels, YouTube, lambda: Plex(settings), app)

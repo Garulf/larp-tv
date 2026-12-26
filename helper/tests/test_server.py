@@ -5,11 +5,13 @@ from unittest.mock import patch
 
 import pytest
 from conftest import answer
+from fake_youtube import Lounges
 
+from larp_tv.app_link import AppSettings
 from larp_tv.catalogue import PICTURE_BYTES as PREVIEW_BYTES
 from larp_tv.channels import ChannelFile
 from larp_tv.decoder import PICTURE_BYTES, SILENCE, SOUND_BYTES
-from larp_tv.server import ENDED, HEADER, LIST, PICTURE, STATUS, TICK, VIDEOS, plain, serve
+from larp_tv.server import COMMAND, ENDED, HEADER, LINK, LIST, PICTURE, STATUS, TICK, VIDEOS, plain, serve
 
 BASE = "https://www.youtube.com/@xyz"
 
@@ -35,12 +37,12 @@ class Viewer:
 def station(tmp_path, youtube, plex):
     listeners = []
 
-    def start(answers, channels="X = @xyz\n"):
+    def start(answers, channels="X = @xyz\n", app=None):
         path = tmp_path / "channels.txt"
         path.write_text(channels)
         listener = socket.create_server(("127.0.0.1", 0))
         listeners.append(listener)
-        threading.Thread(target=serve, args=(listener, ChannelFile(path), youtube(answers), plex), daemon=True).start()
+        threading.Thread(target=serve, args=(listener, ChannelFile(path), youtube(answers), plex, app), daemon=True).start()
         return listener.getsockname()
 
     yield start
@@ -280,3 +282,26 @@ def test_the_phone_is_told_why_a_channel_has_no_videos(station):
     viewer = Viewer(station({}))
     viewer.say(f"videos {BASE}")
     assert viewer.hear(VIDEOS).decode().splitlines() == [BASE, "!it has no videos"]
+
+
+def test_a_queue_from_youtubes_app(station, clips, tmp_path):
+    lounges, (red, blue) = Lounges(), ("redredredre", "blueblueblu")
+    answers = {
+        f"{WATCH}{red}": answer(clips["red"], "Red"),
+        f"{WATCH}{blue}": {**answer(clips["blue"], "Blue"), "channel": "Someone"},
+    }
+    viewer = Viewer(station(answers, app=AppSettings(tmp_path / "screen.json", "TV", youtube=lounges.address)))
+    viewer.say("code")
+    assert viewer.hear(LINK) == b"\n123456789012"
+    lounges.to_tv.put(["setPlaylist", {"videoId": red, "videoIds": f"{red},{blue}", "currentIndex": "0", "listId": "RQ"}])
+    for generation, (video, seen, about) in enumerate(((red, RED, b"\tRed"), (blue, BLUE, b"Someone\tBlue")), 1):
+        assert viewer.hear(COMMAND).decode().split("\t") == ["play", WATCH + video, "0"]
+        viewer.say(f"cast {generation} 0 {WATCH}{video} {WATCH}{video}")
+        viewer.say(f"casting playing 0.5 1 70 {WATCH}{video}")
+        assert viewer.hear(COMMAND).endswith(about)
+        assert color(viewer.hear(TICK, generation)) == seen
+    assert viewer.hear(ENDED) == b""
+    viewer.say("casting none 0 0 70")
+    viewer.socket.close()
+    lounges.to_tv.put(None)
+    lounges.server.shutdown()

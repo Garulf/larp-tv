@@ -107,6 +107,11 @@ class YouTube:
         return info
 
 
+def guest(url: str) -> Item:
+    """A video from outside the channels, of which only the address is known."""
+    return Item(url, "", 0, PICTURE.format(url.rpartition("=")[2]))
+
+
 def last_error(text: str) -> str:
     lines = [line for line in text.splitlines() if line.startswith("ERROR:")]
     return lines[-1].removeprefix("ERROR:").strip() if lines else "yt-dlp failed"
@@ -138,6 +143,7 @@ def read_stream(info: dict) -> Stream:
         video=picture,
         audio=picture if audio is video else audio and _input(audio),
         duration=float(info.get("duration") or 0),
+        by=info.get("channel") or info.get("uploader") or "",
     )
 
 

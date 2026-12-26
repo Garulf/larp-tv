@@ -8,6 +8,7 @@
 #include <string>
 #include <thread>
 #include <utility>
+#include "cast.h"
 #include "phone_look.h"
 #include "ticks.h"
 
@@ -50,6 +51,14 @@ public:
         std::lock_guard lock(mutex_);
         return std::exchange(previews_, {});
     }
+    std::vector<cast::Command> takeCommands() {
+        std::lock_guard lock(mutex_);
+        return std::exchange(commands_, {});
+    }
+    phone::AppLink appLink() const {
+        std::lock_guard lock(mutex_);
+        return appLink_;
+    }
     // Once, when the cast of GENERATION is over: "" when the video ended, or why it could not be played.
     std::optional<std::string> takeEnd(uint32_t generation) {
         std::lock_guard lock(mutex_);
@@ -73,11 +82,18 @@ private:
                 connected_ = true;
                 while (!ending_ && hear()) {}
                 connected_ = false;
+                forgetApp();
                 hangUp();
             }
             WaitForSingleObject(ended_, kRetryMs);
         }
         WSACleanup();
+    }
+
+    void forgetApp() {
+        std::lock_guard lock(mutex_);
+        appLink_ = {};
+        commands_.clear();
     }
 
     bool dial() {
@@ -126,6 +142,8 @@ private:
                 if (kind == 'L') channels_ = ticks::parseChannels(text);
                 if (kind == 'S' && current) status_ = std::move(text);
                 if (kind == 'E') end_ = {generation, std::move(text)};
+                if (kind == 'C') commands_.push_back(cast::parseCommand(text));
+                if (kind == 'K') appLink_ = phone::parseAppLink(text);
                 if (kind == 'V') listings_.push_back(phone::parseListing(text));
                 if (kind == 'P') previews_.push_back(previewOf(text));
             });
@@ -147,6 +165,8 @@ private:
     SOCKET socket_ = INVALID_SOCKET;
     std::vector<ticks::Channel> channels_;
     std::vector<phone::Listing> listings_;
+    std::vector<cast::Command> commands_;
+    phone::AppLink appLink_;
     std::vector<std::pair<std::string, phone::Preview>> previews_;
     std::optional<std::pair<uint32_t, std::string>> end_;
     std::string status_;

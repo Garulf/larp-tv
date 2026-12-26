@@ -28,6 +28,7 @@ public:
 
     bool isOpen() const { return owner_ && !closing_; }
     void openControls() { pages_.openControls(); }
+    bool showsCode() const { return isOpen() && pages_.onLink(); }
     void receive(phone::Listing listing) { pages_.receive(std::move(listing)); }
     void receive(const std::string& video, phone::Preview preview) {
         if (previews_.size() >= kMostPreviews) previews_.clear();
@@ -74,7 +75,8 @@ public:
     std::string wantedPreviews() {
         std::string wanted;
         if (!isOpen()) return wanted;
-        for (size_t i = pages_.first(); i < pages_.rows().size() && i < pages_.first() + shown(); ++i)
+        if (pages_.onControls() && !previews_.contains(pages_.casting()->video)) wanted = " " + pages_.casting()->video;
+        for (size_t i = pages_.first(); !pages_.onControls() && i < pages_.rows().size() && i < pages_.first() + shown(); ++i)
             if (const auto& row = pages_.rows()[i]; row.kind == phone::Pages::Kind::Video && !previews_.contains(row.url)) wanted += " " + row.url;
         const uint64_t now = GetTickCount64();
         if (wanted != waiting_) {
@@ -168,6 +170,7 @@ private:
 
     // Everything the picture depends on: it is only drawn again when this changes.
     std::string lookOf(const phone::Foot& foot, uint64_t now) const {
+        if (pages_.onLink()) return "link\n" + pages_.app().phones + '\n' + pages_.app().code + '\n' + pages_.app().problem;
         if (pages_.onControls()) {
             const phone::Casting& on = *pages_.casting();
             std::string look = "controls\n" + on.title + '\n' + on.channel + (previews_.contains(on.video) ? "|seen" : "|") + (on.isPaused ? "|paused" : "|") + (on.isLoading ? "|loading" : "|");

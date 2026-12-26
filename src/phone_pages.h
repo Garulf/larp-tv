@@ -8,6 +8,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 #include "ticks.h"
 
@@ -38,6 +39,28 @@ inline Listing parseListing(const std::string& text) {
     return listing;
 }
 
+// How YouTube's own app on a real phone is linked.
+struct AppLink {
+    std::string phones;  // that are linked now
+    std::string code;    // to link one with, "" until it is there
+    std::string problem;
+    bool operator==(const AppLink&) const = default;
+};
+
+inline AppLink parseAppLink(const std::string& text) {
+    const size_t end = std::min(text.find('\n'), text.size());
+    AppLink link{text.substr(0, end), end < text.size() ? text.substr(end + 1) : "", ""};
+    if (link.code.starts_with('!')) link.problem = std::exchange(link.code, "").substr(1);
+    return link;
+}
+
+// In groups of three, as the app has it.
+inline std::string grouped(const std::string& code) {
+    std::string words;
+    for (size_t i = 0; i < code.size(); ++i) words += (i && i % 3 == 0 ? " " : "") + std::string(1, code[i]);
+    return words;
+}
+
 // As YouTube writes it: 4:05, 1:02:03.
 inline std::string length(int seconds) {
     const auto two = [](int number) { return (number < 10 ? "0" : "") + std::to_string(number); };
@@ -46,7 +69,7 @@ inline std::string length(int seconds) {
 }
 
 enum class Press { Up, Down, Left, Right, Select, Back };
-enum class Act { None, List, Watch, Cast, Skip, Off, JumpBack, PauseOrPlay, JumpOn, Louder, Quieter, Close };
+enum class Act { None, List, Watch, Cast, Skip, Off, JumpBack, PauseOrPlay, JumpOn, Louder, Quieter, Code, Close };
 
 struct Choice {
     Act act = Act::None;
@@ -66,11 +89,12 @@ struct Now {
     std::string watching;  // the address of the channel the TV is tuned to
     std::string title;     // of what that channel shows
     std::optional<Casting> casting;
+    AppLink app;
 };
 
 class Pages {
 public:
-    enum class Kind { Channel, Everything, Video, Controls, Skip, Off };
+    enum class Kind { Channel, Everything, Video, Controls, Skip, Off, Link };
     static constexpr std::array kButtons{Act::JumpBack, Act::PauseOrPlay, Act::JumpOn, Act::Off};
     struct Row {
         Kind kind;
@@ -85,6 +109,8 @@ public:
     const std::vector<Row>& rows() const { return rows_; }
     size_t selected() const { return selected_; }
     size_t first() const { return first_; }
+    bool onLink() const { return linking_; }
+    const AppLink& app() const { return app_; }
     bool isLoading() const { return inChannel() && !listings_.contains(channel_); }
     std::string problem() const {
         const auto found = listings_.find(channel_);
@@ -100,11 +126,12 @@ public:
     void begin() {
         channel_.clear();
         selected_ = channelRow_ = first_ = 0;
-        controls_ = false;
+        controls_ = linking_ = false;
     }
 
     void openControls() {
         controls_ = true;
+        linking_ = false;
         button_ = 1;
     }
 
@@ -116,6 +143,7 @@ public:
     // SHOWN is how many rows fit on the page.
     void update(const Now& now, size_t shown) {
         casting_ = now.casting;
+        app_ = now.app;
         controls_ = controls_ && casting_;
         rows_.clear();
         if (inChannel()) {
@@ -132,6 +160,7 @@ public:
                 rows_.push_back({Kind::Skip, "Next video", "", 0, false});
                 rows_.push_back({Kind::Off, "Stop playing", "", 0, false});
             }
+            if (!now.channels.empty()) rows_.push_back({Kind::Link, "Use your real phone", "", 0, !app_.phones.empty()});
         }
         selected_ = rows_.empty() ? 0 : std::min(selected_, rows_.size() - 1);
         if (selected_ < first_) first_ = selected_;
@@ -141,6 +170,10 @@ public:
 
     Choice press(Press press) {
         if (controls_) return pressOnControls(press);
+        if (linking_) {
+            linking_ = press != Press::Back;
+            return {};
+        }
         if (press == Press::Back) {
             if (!inChannel()) return {Act::Close, "", {}};
             channel_.clear();
@@ -159,6 +192,7 @@ public:
             case Kind::Controls: openControls(); return {};
             case Kind::Skip: return {Act::Skip, "", {}};
             case Kind::Off: return {Act::Off, "", {}};
+            case Kind::Link: linking_ = true; return {Act::Code, "", {}};
         }
         return {};
     }
@@ -195,7 +229,8 @@ private:
     std::string channel_, title_;
     size_t selected_ = 0, channelRow_ = 0, first_ = 0, button_ = 1;
     std::optional<Casting> casting_;
-    bool controls_ = false;
+    AppLink app_;
+    bool controls_ = false, linking_ = false;
 };
 
 // Presses from what is held down: at once, and again and again while it stays down.

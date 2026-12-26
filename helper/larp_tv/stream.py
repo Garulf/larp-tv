@@ -36,6 +36,7 @@ class Stream:
     video: Input
     audio: Input | None  # the same input as the video when one stream holds both
     duration: float = 0  # 0 when it has no end yet
+    by: str = ""  # whose video it is
     audio_track: int = 0
     even_loudness: bool = False  # films are far quieter than YouTube
     finished: Callable[[], None] = lambda: None  # to be called when nobody reads it any more

@@ -3,17 +3,43 @@
 #pragma once
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 #include "ticks.h"
 
 namespace cast {
 
 struct Video {
-    std::string channel, url, title;
-    int seconds = 0;
+    std::string channel, url, title, by;  // the channel's address, and the name of whoever made it
+    int seconds = 0;  // 0 while that is not known, and for what is live
 };
+
+// What the app on a real phone wants, as the helper passes it on.
+struct Command {
+    enum class Kind { None, Play, Pause, Resume, Seek, Stop, Volume, About } kind = Kind::None;
+    std::string video, title, by;
+    int number = 0;  // seconds or percent
+};
+
+inline Command parseCommand(const std::string& text) {
+    std::vector<std::string> words;
+    for (size_t at = 0; at <= text.size();) {
+        const size_t end = std::min(text.find('\t', at), text.size());
+        words.push_back(text.substr(at, end - at));
+        at = end + 1;
+    }
+    words.resize(5);
+    using Kind = Command::Kind;
+    const std::string& what = words[0];
+    if (what == "play") return {Kind::Play, words[1], "", "", std::atoi(words[2].c_str())};
+    if (what == "about") return {Kind::About, words[1], words[4], words[3], std::atoi(words[2].c_str())};
+    if (what == "seek") return {Kind::Seek, "", "", "", std::atoi(words[1].c_str())};
+    if (what == "volume") return {Kind::Volume, "", "", "", std::atoi(words[1].c_str())};
+    return {what == "pause" ? Kind::Pause : what == "resume" ? Kind::Resume : what == "stop" ? Kind::Stop : Kind::None, "", "", "", 0};
+}
 
 class Cast {
 public:
@@ -27,13 +53,20 @@ public:
     double position() const { return position_; }
     const Video& video() const { return video_; }
 
-    void begin(Video video, uint64_t now) {
+    void begin(Video video, uint64_t now, double seconds = 0) {
         *this = {};
         video_ = std::move(video);
+        position_ = seconds;
         on_ = true;
         playAt(now);
     }
     void end() { *this = {}; }
+
+    void learn(const std::string& title, const std::string& by, int seconds) {
+        video_.title = title;
+        video_.by = by;
+        video_.seconds = seconds;
+    }
 
     // The tick with this number, counted from where it was last told to play, is on the TV.
     void show(uint32_t number) {
@@ -49,8 +82,9 @@ public:
         loading_ = false;
     }
 
-    void jump(int seconds, uint64_t now) {
-        position_ = std::clamp(position_ + seconds, 0.0, std::max(0.0, video_.seconds - kTail));
+    void jump(int seconds, uint64_t now) { goTo(position_ + seconds, now); }
+    void goTo(double seconds, uint64_t now) {
+        position_ = std::max(0.0, video_.seconds ? std::min(seconds, video_.seconds - kTail) : seconds);
         if (!paused_) playAt(now + kSettledMs);
     }
 

@@ -36,6 +36,25 @@ When the video ends or you stop it, the TV goes back to the channel it was on, o
 
 The bar at the bottom shows what is on the TV, or tells you that no TV is within 10 m.
 
+### With the YouTube app on your real phone
+
+The TV in the game is a TV to YouTube's own app too. To link your phone, once:
+
+1. In the game, open the red TV icon on the phone and choose "Use your real phone", the last row. It shows a code.
+2. In the YouTube app on your real phone, touch the cast icon, choose "Add a device" (some versions say "Link with TV code"), and type the code. A code is good for five minutes, and the game shows a new one in time.
+
+From then on the app knows the TV as "Vice City TV". It is there while the game runs. A video you cast plays on the TV nearest to the player, up to 30 m away. The app's queue, previous and next, pause, seek, stop and volume all work, and so do the controls on the phone in the game. When the queue ends, the TV goes back to the channel it was on. With no TV near, the video doesn't play.
+
+The link goes through YouTube, so your phone can be on any network. It isn't an official interface and can stop working when YouTube changes it. YouTube Music, autoplay after the queue, captions, and quality and speed settings do nothing. Whoever has linked their phone can play on your TV until you delete `~/.config/larp-tv/screen.json` and restart the helper, which makes it a new TV.
+
+The helper has options for this, to add to `ExecStart` of the `larp-tv` service:
+
+| Option | |
+| --- | --- |
+| `--tv-name "Living room"` | What the app calls the TV. |
+| `--cast-icon 47620` | Shows the TV in the app to every phone in your home network, without a code. The firewall has to let UDP port 1900 and this TCP port in. |
+| `--no-app` | No link to YouTube's app at all. |
+
 ### With the TV menu
 
 The menu is where you add and remove channels. It also works on TVs without a remote, and on TVs you place yourself.
@@ -102,13 +121,15 @@ Plex converts what is in 4K or HDR, and what has subtitles switched on; ffmpeg r
 
 The helper asks yt-dlp or your Plex server what a channel shows, has ffmpeg turn it into 1280x720 pictures at 30 a second with their sound, and sends both to the plugin over a connection that only this PC can reach. The plugin writes each picture into a texture the game made and points the TV's screen material at it. While the game plays one of its own movies on the TV, it draws that instead of the material, so the plugin lends it the YouTube picture in place of the movie's. The sound takes the place of that movie's sound, so distance, walls and the remote's volume work on it as on the game's channels. A TV that plays no movie gets one that nobody sees, only for its sound. The picture follows the sound that is being heard.
 
+For YouTube's app the helper is a "lounge screen", which is what YouTube calls a TV that a phone can control. YouTube passes on what the app says, the helper tells the plugin what to play, and the plugin reports how far it is. `helper/larp_tv/lounge.py` follows what [yt-cast-receiver](https://github.com/patrickkfkan/yt-cast-receiver) found out.
+
 The phone's screen is lent to it in the same way as a movie to a TV, so the app is a picture that the plugin draws and lends the phone. The game's own phone stays open underneath and gets no presses while the app is open. The icon takes the place of a grey stock icon of the game's.
 
 The game's script for the TV never learns about YouTube. It stays on the channel it was on, in silence, and doesn't get the button presses that move among YouTube channels.
 
 ## Development
 
-`./test.sh` runs every test that works without the game. `./build.sh --selftest` builds a plugin that drives its own menu, and `harness/start.sh` plays it on a test copy of the game. `harness/start.sh remote` puts the player before a TV with a remote, and `harness/live.sh` presses buttons there.
+`./test.sh` runs every test that works without the game. `./build.sh --selftest` builds a plugin that drives its own menu, and `harness/start.sh` plays it on a test copy of the game. `harness/start.sh remote` puts the player before a TV with a remote, and `harness/live.sh` presses buttons there. `harness/app_phone.py` plays the part of YouTube's app, to try the link with the real YouTube.
 
 `src/game.h` and `src/screen.h` are ported from [mod-in-game-tv](https://github.com/viper-mods/mod-in-game-tv) and [viper](https://github.com/viper-community/viper).
 

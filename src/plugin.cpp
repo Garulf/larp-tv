@@ -60,6 +60,7 @@ public:
         if (!menu_.isOpen()) giveInputBack();
         obeyRemote();
         usePhone();
+        obeyApp();
         if (watching()) watch();
         if (menu_.isOpen()) {
             menu_.update(model());
@@ -104,10 +105,10 @@ public:
 
 private:
     static constexpr const char* kNoTv = "No TV near you. Go closer to one.";
-    static constexpr float kNear = 10, kForget = 60, kSameTv = 0.5f;
+    static constexpr float kNear = 10, kNearForApp = 30, kForget = 60, kSameTv = 0.5f;
     static constexpr float kLitDims = 3;  // a TV that plays a movie shines by itself: brightness 3 looks like the game's channels
     static constexpr float kOffNeeds = 3;  // the same TV switched off gives no light, in rooms that are mostly dim
-    static constexpr uint64_t kLostMs = 3000, kSpinnerMs = 33, kLetGoMs = 150, kHeldTooLongMs = 2000, kLastSoundMs = 500;
+    static constexpr uint64_t kLostMs = 3000, kSpinnerMs = 33, kLetGoMs = 150, kHeldTooLongMs = 2000, kLastSoundMs = 500, kTellAppMs = 1000, kCodeMs = 270000;
 
     MenuModel model() const {
         std::string status = link_.connected() ? link_.status() : "The TV helper is not running";
@@ -218,11 +219,46 @@ private:
             if (watching() && !isRemotesTv()) turnOff();
             if (watching() || world::nearestTv(at, kSameTv, tv_)) tuneHere(*asked);
         }
-        remote.update(link_.connected() ? link_.channels() : std::vector<ticks::Channel>{}, watching() && isRemotesTv() ? url_ : "");
+        auto channels = link_.connected() ? link_.channels() : std::vector<ticks::Channel>{};
+        if (isFromApp()) channels.push_back({url_, "YouTube"});
+        remote.update(std::move(channels), watching() && isRemotesTv() ? url_ : "");
     }
     bool isRemotesTv() const {
         Vector3 at;
         return remote::theRemote.whereIsTv(at) && game::distance(at, tv_.position) < kSameTv;
+    }
+
+    // The video on the TV was sent by YouTube's own app on a real phone, so it belongs to none of the channels.
+    bool isFromApp() const { return cast_.isOn() && cast_.video().channel == cast_.video().url; }
+
+    void obeyApp() {
+        using Kind = cast::Command::Kind;
+        for (const cast::Command& command : link_.takeCommands()) {
+            switch (command.kind) {
+                case Kind::None: break;
+                case Kind::Play:
+                    if (!takeNearestTv(kNearForApp) || !castHere({command.video, command.video, "", "", 0}, command.number)) link_.say("refused");
+                    break;
+                case Kind::Pause: if (cast_.isOn() && !cast_.isPaused()) pauseOrPlay(); break;
+                case Kind::Resume: if (cast_.isOn() && cast_.isPaused()) pauseOrPlay(); break;
+                case Kind::Seek: if (cast_.isOn()) goTo(command.number); break;
+                case Kind::Stop: if (cast_.isOn()) stopPlaying(); break;
+                case Kind::Volume: setVolume(command.number); break;
+                case Kind::About: if (isFromApp() && cast_.video().url == command.video) cast_.learn(command.title, command.by, command.number); break;
+            }
+        }
+        tellApp();
+    }
+
+    // At once when something changed, and each second for how far it is.
+    void tellApp() {
+        const char* state = !cast_.isOn() ? "none" : cast_.isPaused() ? "paused" : cast_.isLoading() ? "loading" : "playing";
+        const std::string after = " " + std::to_string(cast_.isOn() ? cast_.video().seconds : 0) + " " + std::to_string(volume_) + (cast_.isOn() ? " " + cast_.video().url : "");
+        const uint64_t now = GetTickCount64();
+        if (!link_.connected() || (state + after == toldApp_ && now < tellsApp_)) return;
+        toldApp_ = state + after;
+        tellsApp_ = now + kTellAppMs;
+        link_.say("casting " + std::string(state) + " " + std::to_string(cast_.position()) + after);
     }
 
     void usePhone() {
@@ -243,19 +279,24 @@ private:
             case phone::Act::JumpBack: jump(-cast::Cast::kJump); break;
             case phone::Act::JumpOn: jump(cast::Cast::kJump); break;
             case phone::Act::PauseOrPlay: pauseOrPlay(); break;
+            case phone::Act::Code: asksCode_ = 0; break;
             case phone::Act::Quieter: setVolume(volume_ - 5); break;
             case phone::Act::Louder: setVolume(volume_ + 5); break;
             case phone::Act::Skip: link_.say("next " + std::to_string(generation_)); break;
             case phone::Act::Off: stopPlaying(); break;
         }
+        if (const uint64_t now = GetTickCount64(); phone_.showsCode() && now >= asksCode_) {
+            asksCode_ = now + kCodeMs;
+            link_.say("code");
+        }
         if (const std::string videos = phone_.wantedPreviews(); !videos.empty()) link_.say("pictures" + videos);
     }
     phone::Now phoneNow() const {
-        phone::Now now{link_.channels(), url_, link_.status(), {}};
+        phone::Now now{link_.channels(), url_, link_.status(), {}, link_.appLink()};
         if (!cast_.isOn()) return now;
         const cast::Video& video = cast_.video();
         now.watching.clear();
-        now.casting = {video.url, video.title, nameOf(now.channels, video.channel), video.seconds, int(cast_.position()), volume_, cast_.isPaused(), cast_.isLoading()};
+        now.casting = {video.url, video.title, video.by, video.seconds, int(cast_.position()), volume_, cast_.isPaused(), cast_.isLoading()};
         return now;
     }
     static std::string nameOf(const std::vector<ticks::Channel>& channels, const std::string& url) {
@@ -276,10 +317,10 @@ private:
     }
 
     // The phone plays on the TV nearest to the player, also when another one is on.
-    bool takeNearestTv() {
+    bool takeNearestTv(float reach = kNear) {
         game::Object tv;
         if (!link_.connected()) return false;
-        if (!world::nearestTv(world::player(), kNear, tv)) {
+        if (!world::nearestTv(world::player(), reach, tv)) {
             phoneNotice_ = kNoTv;
             return false;
         }
@@ -289,14 +330,20 @@ private:
     }
 
     void castFromPhone(const phone::Choice& choice) {
-        if (!takeNearestTv() || !lightUp()) return;
+        const phone::Video& video = choice.video;
+        if (takeNearestTv() && castHere({choice.channel, video.url, video.title, nameOf(link_.channels(), choice.channel), video.seconds})) phone_.openControls();
+    }
+
+    bool castHere(cast::Video video, double seconds = 0) {
+        if (!lightUp()) return false;
         if (!cast_.isOn()) before_ = url_;
-        url_ = choice.channel;
-        cast_.begin({choice.channel, choice.video.url, choice.video.title, choice.video.seconds}, GetTickCount64());
+        url_ = video.channel;
+        endsAt_ = 0;
+        game::log("cast %s", video.url.c_str());
+        cast_.begin(std::move(video), GetTickCount64(), seconds);
         lastDrawn_ = nullptr;
         hush();
-        phone_.openControls();
-        game::log("cast %s", choice.video.url.c_str());
+        return true;
     }
 
     void pauseOrPlay() {
@@ -304,8 +351,9 @@ private:
         if (cast_.isPaused()) hush();
     }
 
-    void jump(int seconds) {
-        cast_.jump(seconds, GetTickCount64());
+    void jump(int seconds) { goTo(cast_.position() + seconds); }
+    void goTo(double seconds) {
+        cast_.goTo(seconds, GetTickCount64());
         if (cast_.isPaused()) return;
         lastDrawn_ = nullptr;
         hush();
@@ -483,7 +531,7 @@ private:
     Screen screen_;
     Menu menu_;
     PhoneApp phone_;
-    std::string phoneNotice_;
+    std::string phoneNotice_, toldApp_;
     Keyboard keyboard_;
 #ifdef TV_KEYLOG
     uint64_t keyLogUntil_ = 0;
@@ -499,7 +547,7 @@ private:
     uint32_t generation_ = 0, picturesShown_ = 0;
     double msDrawing_ = 0;
     const ticks::Tick* lastDrawn_ = nullptr;
-    uint64_t nextSpinner_ = 0, nextSearch_ = 0, lostAt_ = 0, closedAt_ = 0, closingSince_ = 0, endsAt_ = 0;
+    uint64_t nextSpinner_ = 0, nextSearch_ = 0, lostAt_ = 0, closedAt_ = 0, closingSince_ = 0, endsAt_ = 0, tellsApp_ = 0, asksCode_ = 0;
 };
 
 static std::unique_ptr<Television> television;

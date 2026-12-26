@@ -40,6 +40,9 @@ class Catalogue:
     def item(self, url: str) -> Item | None:
         return self._items.get(url)
 
+    def let_in(self, item: Item) -> None:
+        self._items.setdefault(item.url, item)
+
     def picture(self, url: str, youtube: YouTube) -> bytes:
         """PICTURE_BYTES of BGRA. Raises LookupFailed when there is none."""
         if picture := self._pictures.get(url):

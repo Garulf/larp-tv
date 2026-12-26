@@ -9,7 +9,7 @@ using cast::Cast;
 static void playsFromTheStart() {
     Cast cast;
     CHECK(!cast.isOn() && !cast.takeStart(1000));
-    cast.begin({"channel", "video", "Title", 100}, 1000);
+    cast.begin({"channel", "video", "Title", "By", 100}, 1000);
     CHECK(cast.isOn() && cast.isLoading() && !cast.isPaused());
     CHECK(cast.takeStart(1000) == 0.0 && !cast.takeStart(1001));
     cast.show(45);
@@ -18,7 +18,7 @@ static void playsFromTheStart() {
 
 static void goesOnWhereItWasPaused() {
     Cast cast;
-    cast.begin({"channel", "video", "Title", 100}, 1000);
+    cast.begin({"channel", "video", "Title", "By", 100}, 1000);
     cast.takeStart(1000);
     cast.show(300);
     cast.pauseOrPlay(2000);
@@ -32,7 +32,7 @@ static void goesOnWhereItWasPaused() {
 
 static void jumps() {
     Cast cast;
-    cast.begin({"channel", "video", "Title", 100}, 1000);
+    cast.begin({"channel", "video", "Title", "By", 100}, 1000);
     cast.takeStart(1000);
     cast.show(30);
     cast.jump(10, 2000), cast.jump(10, 2100);
@@ -51,7 +51,30 @@ static void jumps() {
     CHECK(!cast.isOn());
 }
 
+static void playsWhatTheAppSends() {
+    Cast cast;
+    cast.begin({"video", "video", "", "", 0}, 1000, 61);
+    CHECK(cast.takeStart(1000) == 61.0);
+    cast.show(30);
+    cast.jump(10, 2000);
+    CHECK(cast.position() == 72);  // its length is not known yet
+    cast.learn("Title", "By", 70);
+    cast.goTo(500, 3000);
+    CHECK(cast.position() == 67 && cast.video().title == "Title" && cast.video().url == "video");
+}
+
+static void readsCommands() {
+    using Kind = cast::Command::Kind;
+    const cast::Command play = cast::parseCommand("play\thttps://v\t12"), about = cast::parseCommand("about\thttps://v\t100\tBy\tA title");
+    CHECK(play.kind == Kind::Play && play.video == "https://v" && play.number == 12);
+    CHECK(about.kind == Kind::About && about.number == 100 && about.by == "By" && about.title == "A title");
+    CHECK(cast::parseCommand("volume\t40").number == 40 && cast::parseCommand("seek\t7").kind == Kind::Seek);
+    CHECK(cast::parseCommand("resume").kind == Kind::Resume && cast::parseCommand("").kind == Kind::None);
+}
+
 int main() {
+    playsWhatTheAppSends();
+    readsCommands();
     playsFromTheStart();
     goesOnWhereItWasPaused();
     jumps();
