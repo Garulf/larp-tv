@@ -52,7 +52,7 @@ The helper has options for this, to add to `ExecStart` of the `larp-tv` service:
 | Option | |
 | --- | --- |
 | `--tv-name "Living room"` | What the app calls the TV. |
-| `--cast-icon 47620` | Shows the TV in the app to every phone in your home network, without a code. The firewall has to let UDP port 1900 and this TCP port in. |
+| `--cast-icon 47720` | Shows the TV in the app to every phone in your home network, without a code. The firewall has to let UDP port 1900 and this TCP port in. |
 | `--no-app` | No link to YouTube's app at all. |
 
 ### With the TV menu
