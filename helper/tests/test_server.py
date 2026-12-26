@@ -1,5 +1,6 @@
 import socket
 import threading
+import time
 
 import pytest
 from conftest import answer
@@ -29,7 +30,7 @@ class Viewer:
 
 
 @pytest.fixture
-def station(tmp_path, youtube):
+def station(tmp_path, youtube, plex):
     listeners = []
 
     def start(answers, channels="X = @xyz\n"):
@@ -37,7 +38,7 @@ def station(tmp_path, youtube):
         path.write_text(channels)
         listener = socket.create_server(("127.0.0.1", 0))
         listeners.append(listener)
-        threading.Thread(target=serve, args=(listener, ChannelFile(path), youtube(answers)), daemon=True).start()
+        threading.Thread(target=serve, args=(listener, ChannelFile(path), youtube(answers), plex), daemon=True).start()
         return listener.getsockname()
 
     yield start
@@ -154,3 +155,37 @@ def test_strangers_are_hung_up_on(station):
         assert viewer.stream.read() == b""
     except ConnectionResetError:
         pass
+
+
+def test_a_plex_channel_plays_its_films_and_can_be_skipped(station):
+    viewer = Viewer(station({}, "Series = plex show: Red Show\n"))
+    viewer.say("list")
+    assert viewer.hear(LIST) == b"plex show: Red Show\tSeries"
+    viewer.say("tune 1 plex show: Red Show")
+    first = color(viewer.hear(TICK, 1))
+    assert first in (RED, BLUE)
+    viewer.say("next 1")
+    while color(viewer.hear(TICK, 1)) == first:
+        pass
+
+
+def test_a_converted_film_is_ended_at_plex_when_the_viewer_leaves(station, plex):
+    viewer = Viewer(station({}, "Films = plex movies: Best of\n"))
+    viewer.say("tune 1 plex movies: Best of")
+    while color(viewer.hear(TICK, 1)) != GREEN:
+        viewer.say("next 1")
+    viewer.say("stop 1")
+    deadline = time.time() + 5
+    while not any("/universal/stop" in asked for asked in plex.asked):
+        assert time.time() < deadline
+        time.sleep(0.05)
+
+
+def test_adding_a_plex_channel(station):
+    viewer = Viewer(station({}))
+    viewer.say("add plex movies: Comedy")
+    assert viewer.hear(LIST).endswith(b"\nplex movies: Comedy\tComedy")
+    viewer.say("add plex movies: Tragedy")
+    while not (said := viewer.hear(STATUS)).startswith(b"Could not add"):
+        pass
+    assert b'no movies called "Tragedy"' in said

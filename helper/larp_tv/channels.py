@@ -9,10 +9,13 @@ from urllib.parse import parse_qs, urlsplit
 HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"}
 HANDLE = re.compile(r"@[\w.\-·]{3,30}")
 CHANNEL_PATH = re.compile(r"/(@[^/]+|channel/[\w-]+|c/[^/]+|user/[^/]+)")
+PLEX = re.compile(r"plex\s+(show|movie)s?\s*(?::(.*))?", re.IGNORECASE)
 VIDEO_ID = re.compile(r"[\w-]{11}")
 STARTER = """\
 # One channel a line: Name = address. The address is a @handle or the link of a YouTube
 # channel, playlist or video. The name can be left out. Lines that start with # are skipped.
+# With a Plex server in plex.txt: 90s Sitcoms = plex show: Seinfeld, Frasier
+# or Movie Night = plex movies: Comedy (a library, genre or collection).
 Lofi Girl = @LofiGirl
 NASA = @NASA
 """
@@ -24,8 +27,16 @@ class BadAddress(ValueError):
 
 @dataclass(frozen=True)
 class Source:
-    kind: str  # channel, playlist or video
-    url: str
+    kind: str  # channel, playlist, video or plex
+    url: str  # for plex: "plex show: names" or "plex movies: names"
+
+    @property
+    def title(self) -> str:
+        """What to call it when nobody gave it a name."""
+        if self.kind == "plex":
+            kind, wish = plex_wish(self)
+            return wish or {"show": "Shows", "movies": "Movies"}[kind]
+        return self.url.removeprefix("https://www.youtube.com/")
 
 
 @dataclass(frozen=True)
@@ -34,8 +45,18 @@ class Channel:
     source: Source
 
 
+def plex_wish(source: Source) -> tuple[str, str]:
+    """(show or movies, the names asked for)"""
+    kind, _, wish = source.url.removeprefix("plex ").partition(":")
+    return kind, wish.strip()
+
+
 def parse_source(text: str) -> Source:
     text = text.strip()
+    if match := PLEX.fullmatch(text):
+        kind = "show" if match[1].lower() == "show" else "movies"
+        wish = " ".join((match[2] or "").split())
+        return Source("plex", f"plex {kind}: {wish}" if wish else f"plex {kind}")
     if re.fullmatch(r"[\w.\-·]{3,30}", text):
         text = "@" + text
     if HANDLE.fullmatch(text):
@@ -118,5 +139,4 @@ def _parse_line(line: str) -> Channel | None:
         source = parse_source(address if separator else line)
     except BadAddress:
         return None
-    fallback = source.url.removeprefix("https://www.youtube.com/")
-    return Channel(clean_name(name) if separator else fallback, source)
+    return Channel(clean_name(name) if separator else source.title, source)

@@ -21,6 +21,8 @@ SILENCE = bytes(SOUND_BYTES)
 STALL_SECONDS = 20
 LATE_SOUND_SECONDS = 2
 PIPE_BYTES = 1 << 20
+EVEN_LOUDNESS = "loudnorm=I=-16:TP=-1.5:LRA=11,"
+PROTOCOLS = "pipe,http,https,tcp,tls,crypto"
 
 FILTER = (
     f"fps={FPS}:start_time=0,scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease,"
@@ -32,8 +34,10 @@ class Stalled(Exception):
     pass
 
 
-def ffmpeg_command(stream: Stream, start: float, picture_fd: int, sound_fd: int, player_fd: int | None = None) -> list[str]:
-    command = ["ffmpeg", "-nostdin", "-v", "error", *_input(stream.video, start)]
+def ffmpeg_command(
+    stream: Stream, start: float, picture_fd: int, sound_fd: int, player_fd: int | None = None, list_fd: int | None = None
+) -> list[str]:
+    command = ["ffmpeg", "-nostdin", "-v", "error", *_input(stream.video, start, list_fd)]
     sound_input = 0
     if stream.audio and stream.audio is not stream.video:
         # The two halves of a live stream can start segments apart: line them up by their timestamps.
@@ -43,12 +47,23 @@ def ffmpeg_command(stream: Stream, start: float, picture_fd: int, sound_fd: int,
     drawn = "" if player_fd is None else f",ass=/dev/fd/{player_fd}"
     command += ["-map", "0:v:0", "-vf", f"{FILTER}{drawn},format=rgba", "-f", "rawvideo", f"pipe:{picture_fd}"]
     if stream.audio:
-        command += ["-map", f"{sound_input}:a:0", "-ac", "2", "-ar", str(SAMPLE_RATE)]
-        command += ["-af", "aresample=async=1000:first_pts=0", "-f", "s16le", f"pipe:{sound_fd}"]
+        command += ["-map", f"{sound_input}:a:{stream.audio_track}", "-ac", "2", "-ar", str(SAMPLE_RATE)]
+        loudness = EVEN_LOUDNESS if stream.even_loudness else ""
+        command += ["-af", f"{loudness}aresample=async=1000:first_pts=0", "-f", "s16le", f"pipe:{sound_fd}"]
     return command
 
 
-def _input(source: Input, start: float) -> list[str]:
+def input_list(source: Input, start: float) -> str:
+    """The input as ffmpeg's concat format, which can hold what must not be in the command line."""
+    lines = ["ffconcat version 1.0", f"file '{source.url}'", f"option headers '{source.secret_header}'"]
+    if start > source.begins_at:
+        lines.append(f"inpoint {start - source.begins_at:.2f}")
+    return "\n".join(lines) + "\n"
+
+
+def _input(source: Input, start: float, list_fd: int | None = None) -> list[str]:
+    if list_fd is not None:
+        return ["-f", "concat", "-safe", "0", "-protocol_whitelist", PROTOCOLS, "-i", f"pipe:{list_fd}"]
     options = []
     if source.url.startswith("http"):
         options += ["-user_agent", source.user_agent]
@@ -65,6 +80,13 @@ def _widen(pipe: int) -> None:
         fcntl.fcntl(pipe, fcntl.F_SETPIPE_SZ, PIPE_BYTES)
 
 
+def _filled_pipe(content: str) -> int:
+    read, write = os.pipe()
+    with open(write, "wb") as pipe:
+        pipe.write(content.encode())
+    return read
+
+
 class Decoder:
     def __init__(self, stream: Stream, start: float = 0, showing: player.Showing | None = None):
         self._pictures: queue.Queue = queue.Queue(maxsize=FPS)
@@ -77,14 +99,20 @@ class Decoder:
             self._player.write(player.script(showing).encode())
             self._player.flush()
             player_fds = (self._player.fileno(),)
+        list_fd = _filled_pipe(input_list(stream.video, start)) if stream.video.secret_header else None
         picture_read, picture_write = os.pipe()
         sound_read, sound_write = os.pipe()
         for end in (picture_read, sound_read):
             _widen(end)
         try:
             self._process = subprocess.Popen(
-                ffmpeg_command(stream, start, picture_write, sound_write, *player_fds),
-                pass_fds=(picture_write, *([sound_write] if stream.audio else []), *player_fds),
+                ffmpeg_command(stream, start, picture_write, sound_write, next(iter(player_fds), None), list_fd),
+                pass_fds=(
+                    picture_write,
+                    *([sound_write] if stream.audio else []),
+                    *player_fds,
+                    *([] if list_fd is None else [list_fd]),
+                ),
                 stdout=subprocess.DEVNULL,
                 stderr=self._errors,
             )
@@ -94,6 +122,8 @@ class Decoder:
             raise
         finally:
             self._player.close()
+            if list_fd is not None:
+                os.close(list_fd)
             os.close(picture_write)
             os.close(sound_write)
         self._readers = [
@@ -134,7 +164,8 @@ class Decoder:
         if self._errors.closed:
             return ""
         self._errors.seek(0)
-        return re.sub(r"https?://\S+", "<address>", self._errors.read().decode(errors="replace")).strip()[-500:]
+        text = self._errors.read().decode(errors="replace")
+        return re.sub(r"https?://\S+|X-Plex-Token\W+\S+", "<address>", text).strip()[-500:]
 
     def close(self) -> None:
         self._closed.set()
