@@ -90,12 +90,12 @@ def episode(key, show, number, title):
 
 
 RED = [episode("101", "Red Show", 1, "Rouge"), episode("102", "Red Show", 2, "Crimson")]
-BLUE = [episode("111", "Blue, Green and Co", 1, "Azure")]
+BLUE = [episode("111", "Blue, Green & Co", 1, "Azure")]
 SHORT = [{**episode(key, "Short Show", n, "Lime"), "duration": 4000} for n, key in enumerate(("121", "122", "123"), 1)]
 FILMS = [programme("201", "Red Film", year=1999), programme("202", "Blue Film"), programme("203", "Green Film")]
 SHOWS = [
     {"ratingKey": "10", "title": "Red Show", "type": "show"},
-    {"ratingKey": "11", "title": "Blue, Green and Co", "type": "show"},
+    {"ratingKey": "11", "title": "Blue, Green & Co", "type": "show"},
     {"ratingKey": "12", "title": "Short Show", "type": "show"},
 ]
 STREAMS = {"202": [{**SDR, "width": 3840, "colorTrc": "smpte2084"}, ENGLISH], "203": [SDR, SUBTITLES]}

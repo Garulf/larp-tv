@@ -203,7 +203,7 @@ def _unknown(kind: str, name: str, shelves: list[Shelf]) -> str:
 
 
 def _letters(name: str) -> str:
-    return "".join(filter(str.isalnum, name.casefold())) or name.strip()
+    return "".join(filter(str.isalnum, name.casefold().replace("&", "and"))) or name.strip()
 
 
 def _whole(section: dict, library: Library) -> Shelf:
