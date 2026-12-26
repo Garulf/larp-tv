@@ -27,7 +27,7 @@ cp "$here"/helper/larp_tv/*.py "$app/larp_tv/"
 cp "$here/build/larp-tv.asi" "$mods/larp-tv.asi"
 cat > "$unit" <<UNIT
 [Unit]
-Description=YouTube channels for the TVs in the game
+Description=YouTube and Plex channels for the TVs in the game
 
 [Service]
 WorkingDirectory=$app
