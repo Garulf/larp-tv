@@ -1,6 +1,7 @@
 import socket
 import threading
 import time
+from unittest.mock import patch
 
 import pytest
 from conftest import answer
@@ -8,7 +9,7 @@ from conftest import answer
 from larp_tv.catalogue import PICTURE_BYTES as PREVIEW_BYTES
 from larp_tv.channels import ChannelFile
 from larp_tv.decoder import PICTURE_BYTES, SILENCE, SOUND_BYTES
-from larp_tv.server import HEADER, LIST, PICTURE, STATUS, TICK, VIDEOS, plain, serve
+from larp_tv.server import ENDED, HEADER, LIST, PICTURE, STATUS, TICK, VIDEOS, plain, serve
 
 BASE = "https://www.youtube.com/@xyz"
 
@@ -216,54 +217,66 @@ def uploads(*names):
     return {"entries": [{"id": name, "title": name.title(), "duration": 1} for name in names]}
 
 
-def test_a_chosen_video_plays_and_then_the_ones_after_it(station, clips):
-    answers = {f"{BASE}/videos": uploads("red", "blue", "green"), f"{BASE}/live": answer(clips["long"], "On air", live=True)}
-    answers |= {f"{WATCH}{name}": answer(clips[name], name.title()) for name in ("red", "blue", "green")}
+@pytest.fixture
+def caster(station, clips):
+    """A viewer whose phone has seen the videos of X: long, of six seconds, and the refused one."""
+    answers = {f"{BASE}/videos": uploads("long", "refused")}
+    answers[f"{WATCH}long"] = [answer(clips["long"], "Long", sound=False), None]
+    answers[f"{WATCH}refused"] = answer("/nowhere.mkv", "Refused")
     viewer = Viewer(station(answers))
     viewer.say(f"videos {BASE}")
-    assert viewer.hear(VIDEOS).decode().splitlines() == [
-        BASE,
-        f"{WATCH}red\t1\tRed",
-        f"{WATCH}blue\t1\tBlue",
-        f"{WATCH}green\t1\tGreen",
-    ]
-    viewer.say(f"play 3 {WATCH}blue {BASE}")
-    seen = []
-    while len(seen) < 2:
-        now = color(viewer.hear(TICK, 3))
-        if now not in seen:
-            seen.append(now)
-    assert seen == [BLUE, GREEN]
+    assert viewer.hear(VIDEOS).decode().splitlines() == [BASE, f"{WATCH}long\t1\tLong", f"{WATCH}refused\t1\tRefused"]
+    return viewer
 
 
-def test_a_chosen_episode_plays_at_once(station):
-    viewer = Viewer(station({}, "Colours = plex show: Red Show\n"))
-    viewer.say("videos plex show: Red Show")
-    listed = viewer.hear(VIDEOS).decode().splitlines()
-    assert listed[1:] == [
-        "/library/metadata/101\t60\tRed Show S01E01 Rouge",
-        "/library/metadata/102\t60\tRed Show S01E02 Crimson",
-    ]
-    for generation, (key, wanted) in enumerate((("102", BLUE), ("101", RED)), 1):
-        viewer.say(f"play {generation} /library/metadata/{key} plex show: Red Show")
-        assert color(viewer.hear(TICK, generation)) == wanted
+def ticks_until_the_end(viewer, generation):
+    ticks = 0
+    while True:
+        kind, heard, length = HEADER.unpack(viewer.stream.read(HEADER.size))
+        content = viewer.stream.read(length)
+        ticks += kind == TICK and heard == generation
+        if kind == ENDED and heard == generation:
+            return ticks, content
 
 
-def test_preview_pictures(station):
-    viewer = Viewer(station({}, "Colours = plex show: Red Show\n"))
-    viewer.say("videos plex show: Red Show")
+def test_a_cast_plays_one_video_to_its_end(caster):
+    caster.say(f"cast 3 0 {WATCH}long {BASE}")
+    assert color(caster.hear(TICK, 3)) == GREEN
+    ticks, reason = ticks_until_the_end(caster, 3)
+    assert 170 <= ticks + 1 <= 185 and reason == b""
+
+
+def test_a_cast_goes_on_after_a_pause_without_asking_youtube_again(caster):
+    caster.say(f"cast 1 0 {WATCH}long {BASE}")
+    caster.hear(TICK, 1)
+    caster.say("stop 2")
+    caster.say(f"cast 3 4.5 {WATCH}long {BASE}")  # the second time YouTube knows nothing of it
+    ticks, reason = ticks_until_the_end(caster, 3)
+    assert 40 <= ticks <= 50 and reason == b""
+
+
+def test_a_cast_that_fails_says_why(caster):
+    caster.say(f"cast 1 0 {WATCH}refused {BASE}")
+    assert ticks_until_the_end(caster, 1) == (0, b"the video could not be played")
+    caster.say(f"cast 2 0 {WATCH}gone {BASE}")
+    assert ticks_until_the_end(caster, 2) == (0, b"it is not on the list any more")
+
+
+def test_preview_pictures(station, clips):
+    listed = uploads("red", "blue")
+    viewer = Viewer(station({f"{BASE}/videos": listed}))
+    viewer.say(f"videos {BASE}")
     viewer.hear(VIDEOS)
-    viewer.say("pictures /library/metadata/101 /library/metadata/102 /library/metadata/999")
-    heard = dict(viewer.hear(PICTURE).split(b"\n", 1) for _ in range(3))
-    assert len(heard[b"/library/metadata/101"]) == PREVIEW_BYTES
-    assert heard[b"/library/metadata/101"][0] > 250  # blue
-    assert heard[b"/library/metadata/102"] == heard[b"/library/metadata/999"] == b""  # none in Plex, not on the list
+    with patch("larp_tv.youtube.urlopen", lambda url, timeout: open(clips[url.split("/")[4]], "rb")):
+        viewer.say(f"pictures {WATCH}red {WATCH}blue {WATCH}gone")
+        heard = dict(viewer.hear(PICTURE).split(b"\n", 1) for _ in range(3))
+    assert len(heard[f"{WATCH}blue".encode()]) == PREVIEW_BYTES
+    assert heard[f"{WATCH}blue".encode()][0] > 250
+    assert heard[f"{WATCH}red".encode()][2] > 250
+    assert heard[f"{WATCH}gone".encode()] == b""  # not on the list
 
 
 def test_the_phone_is_told_why_a_channel_has_no_videos(station):
-    viewer = Viewer(station({}, "Lost = plex show: Nothing Like It\n"))
-    viewer.say("videos plex show: Nothing Like It")
-    url, reason = viewer.hear(VIDEOS).decode().splitlines()
-    assert url == "plex show: Nothing Like It" and reason.startswith("!Plex has no show called")
-    viewer.say(f"play 5 {WATCH}gone plex show: Nothing Like It")
-    assert viewer.hear(STATUS, 5) == b"That video is not on the list any more"
+    viewer = Viewer(station({}))
+    viewer.say(f"videos {BASE}")
+    assert viewer.hear(VIDEOS).decode().splitlines() == [BASE, "!it has no videos"]

@@ -96,12 +96,6 @@ class Plex:
             finished=(lambda: None) if plain else (lambda: self._end(session)),
         )
 
-    def picture(self, item: Item) -> bytes:
-        """The preview picture's file, made small by Plex."""
-        if not item.picture:
-            raise LookupFailed("Plex has no picture for it")
-        return self._fetch("/photo/:/transcode", {"url": item.picture, "width": 320, "height": 180, "minSize": 1})
-
     def _converted(self, url: str, start: float, session: str) -> Input:
         wish = {
             "path": url,
@@ -236,9 +230,7 @@ def _item(entry: dict) -> Item:
     elif year := entry.get("year"):
         title = title if re.search(r"\(\d{4}\)$", title) else f"{title} ({year})"
     # A film's thumb is its poster, which is upright. An episode's is a scene from it.
-    pictures = ("thumb", "art") if entry.get("type") == "episode" else ("art", "thumb")
-    picture = next((entry[kind] for kind in pictures if entry.get(kind)), "")
-    return Item(f"/library/metadata/{entry['ratingKey']}", title, entry.get("duration", 0) / 1000, picture)
+    return Item(f"/library/metadata/{entry['ratingKey']}", title, entry.get("duration", 0) / 1000)
 
 
 def _is_good(film: dict) -> bool:

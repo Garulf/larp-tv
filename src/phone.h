@@ -27,6 +27,7 @@ public:
     }
 
     bool isOpen() const { return owner_ && !closing_; }
+    void openControls() { pages_.openControls(); }
     void receive(phone::Listing listing) { pages_.receive(std::move(listing)); }
     void receive(const std::string& video, phone::Preview preview) {
         if (previews_.size() >= kMostPreviews) previews_.clear();
@@ -124,29 +125,30 @@ private:
         return false;
     }
 
-    std::array<bool, 4> held() const {
+    std::array<bool, 6> held() const {
         VhPad pad{};
         getPadState(&pad);
         return {isAnyDown({VK_UP, 'W', VK_GAMEPAD_DPAD_UP}) || pad.thumbLY > kPushed, isAnyDown({VK_DOWN, 'S', VK_GAMEPAD_DPAD_DOWN}) || pad.thumbLY < -kPushed,
+                isAnyDown({VK_LEFT, 'A', VK_GAMEPAD_DPAD_LEFT}) || pad.thumbLX < -kPushed, isAnyDown({VK_RIGHT, 'D', VK_GAMEPAD_DPAD_RIGHT}) || pad.thumbLX > kPushed,
                 isAnyDown({VK_SPACE, VK_RETURN, VK_GAMEPAD_A}), isAnyDown({VK_BACK, VK_ESCAPE, VK_CONTROL, VK_GAMEPAD_B})};
     }
 
+    static bool isAnyHeld(const std::array<bool, 6>& down) { return std::ranges::find(down, true) != down.end(); }
+
     std::optional<phone::Press> pressed() {
         const auto down = held();
-        const bool isAny = down[0] || down[1] || down[2] || down[3];
-        if (waitsForRelease_ && isAny) return {};  // the press that opened the app
+        if (waitsForRelease_ && isAnyHeld(down)) return {};  // the press that opened the app
         waitsForRelease_ = false;
         std::optional<phone::Press> press;
         for (size_t i = 0; i < down.size(); ++i)
-            if (repeaters_[i].press(down[i], GetTickCount64(), i < 2) && !press) press = phone::Press(i);
+            if (repeaters_[i].press(down[i], GetTickCount64(), i < size_t(phone::Press::Select) || pages_.isOnJump()) && !press) press = phone::Press(i);
         return press;
     }
 
     // The game would take a key that is still down when it gets them back for a new press, and close its phone.
     void closeOnceLetGo() {
         const uint64_t now = GetTickCount64();
-        const auto down = held();
-        if (down[0] || down[1] || down[2] || down[3]) letGoAt_ = now;
+        if (isAnyHeld(held())) letGoAt_ = now;
         if (now - letGoAt_ < kLetGoMs && now - closingSince_ < kHeldTooLongMs) return;
         leave();
     }
@@ -166,6 +168,12 @@ private:
 
     // Everything the picture depends on: it is only drawn again when this changes.
     std::string lookOf(const phone::Foot& foot, uint64_t now) const {
+        if (pages_.onControls()) {
+            const phone::Casting& on = *pages_.casting();
+            std::string look = "controls\n" + on.title + '\n' + on.channel + (previews_.contains(on.video) ? "|seen" : "|") + (on.isPaused ? "|paused" : "|") + (on.isLoading ? "|loading" : "|");
+            for (const int number : {on.seconds, on.position, on.volume, int(pages_.button())}) look += '\n' + std::to_string(number);
+            return look;
+        }
         std::string look = foot.head + '\n' + foot.words + '\n' + pages_.channel() + '\n' + pages_.problem() + '\n' + std::to_string(pages_.selected());
         for (size_t i = pages_.first(); i < pages_.rows().size() && i < pages_.first() + shown(); ++i) {
             const auto& row = pages_.rows()[i];
@@ -202,7 +210,7 @@ private:
     Picture picture_{phone::kWidth, phone::kHeight, image::Colour8};
     std::map<std::string, phone::Preview> previews_;
     std::string drawn_, waiting_, asked_;
-    std::array<phone::Repeater, 4> repeaters_;
+    std::array<phone::Repeater, 6> repeaters_;
     game::Object handset_;
     uint32_t focused_ = 0;
     int owner_ = 0;

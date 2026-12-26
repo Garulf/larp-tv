@@ -27,14 +27,6 @@ class Schedule:
         self._index = (self._index + 1) % len(self.items)
         self._began = now
 
-    def play(self, item: Item, now: float) -> None:
-        """Starts ITEM now. What comes after it in the schedule follows."""
-        found = next((n for n, known in enumerate(self.items) if known.url == item.url), None)
-        if found is None:
-            found = self._index + 1
-            self.items.insert(found, item)
-        self._index, self._began = found, now
-
     def upcoming(self) -> Item:
         return self.items[(self._index + 1) % len(self.items)]
 

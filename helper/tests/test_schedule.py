@@ -19,20 +19,6 @@ def test_skip_starts_the_next_one_now():
     assert schedule.on_air(31) == (B, 1)
 
 
-def test_a_chosen_one_starts_now_and_the_rest_follow():
-    schedule = Schedule([A, B], now=0)
-    schedule.play(B, 10)
-    assert schedule.on_air(11) == (B, 1)
-    assert schedule.on_air(61) == (A, 1)
-
-
-def test_a_chosen_one_that_is_too_new_for_the_schedule():
-    schedule, new = Schedule([A, B], now=0), Item("c", "C", 10)
-    schedule.play(new, 5)
-    assert schedule.on_air(6) == (new, 1)
-    assert schedule.on_air(16) == (B, 1)
-
-
 HOUR = 3600
 EPISODES = [Item(str(n), f"Episode {n}", 1200 + n) for n in range(12)]
 

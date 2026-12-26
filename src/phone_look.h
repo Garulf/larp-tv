@@ -24,6 +24,7 @@ public:
     void draw(Canvas& canvas, const Pages& pages, const Foot& foot, uint64_t now, const std::function<const Preview*(const std::string&)>& preview) const {
         canvas.box({0, 0, kWidth, kHeight}, kBack);
         drawHead(canvas, pages);
+        if (pages.onControls()) return drawControls(canvas, *pages.casting(), pages.button(), preview(pages.casting()->video));
         const int high = rowHeight(pages.inChannel());
         const size_t shown = rowsShown(pages.inChannel()), count = pages.rows().size();
         for (size_t i = pages.first(); i < count && i < pages.first() + shown; ++i) {
@@ -50,6 +51,7 @@ public:
 private:
     static constexpr uint32_t kBack = 0x0F0F12, kBar = 0x1D1D22, kChosen = 0x44444F, kWhite = 0xFFFFFF, kSoft = 0xB4B4BE, kFaint = 0x70707C, kRed = 0xFF4650;
     static constexpr int kListTop = 116, kFootTop = 910, kSide = 24;
+    static constexpr int kMargin = 32, kInside = kWidth - 2 * kMargin;
 
     static int rowHeight(bool inChannel) { return inChannel ? 130 : 79; }
 
@@ -57,7 +59,7 @@ private:
         canvas.box({0, 0, kWidth, kListTop - 8}, kBar);
         static const auto small = smallIcon();
         canvas.picture({kSide, 26, kIcon, kIcon}, small.data(), kIcon / 2.0f);
-        canvas.text(pages.inChannel() ? pages.title() : "Channels", {kSide + kIcon + 18, 20, kWidth - kIcon - 2 * kSide - 18, 68}, 38, kWhite);
+        canvas.text(pages.onControls() ? "Casting to TV" : pages.inChannel() ? pages.title() : "Channels", {kSide + kIcon + 18, 20, kWidth - kIcon - 2 * kSide - 18, 68}, 38, kWhite);
     }
 
     static void drawChannel(Canvas& canvas, const Pages::Row& row, const Canvas::Box& at) {
@@ -89,6 +91,71 @@ private:
         }
         canvas.text(row.label, {words.x, words.y, words.width, row.isOn ? 74 : words.height}, 23, kWhite, Canvas::Align::Left, true);
         if (row.isOn) drawOn(canvas, words.x, words.y + words.height - 30);
+    }
+
+    static void drawControls(Canvas& canvas, const Casting& casting, size_t chosen, const Preview* preview) {
+        const Canvas::Box picture{kMargin, 144, kInside, kInside * kPreviewHeight / kPreviewWidth};
+        preview && !preview->empty() ? canvas.picture(picture, enlarged(*preview, picture).data(), 14) : canvas.box(picture, 0x2A2A31, 14);
+        canvas.text(casting.title, {kMargin, 416, kInside, 76}, 29, kWhite, Canvas::Align::Left, true);
+        canvas.text(casting.channel, {kMargin, 496, kInside, 32}, 23, kSoft);
+
+        const int done = casting.seconds ? std::clamp(int(int64_t(kInside) * casting.position / casting.seconds), 0, kInside) : 0;
+        canvas.box({kMargin, 560, kInside, 8}, kChosen, 4);
+        canvas.box({kMargin, 560, done, 8}, kRed, 4);
+        canvas.box({kMargin + done - 11, 553, 22, 22}, kRed, 11);
+        canvas.text(casting.isLoading ? "Loading..." : length(casting.position), {kMargin, 582, kInside, 30}, 22, kSoft);
+        canvas.text(length(casting.seconds), {kMargin, 582, kInside, 30}, 22, kSoft, Canvas::Align::Right);
+
+        for (size_t i = 0; i < Pages::kButtons.size(); ++i) {
+            const int middle = kMargin + kInside * int(2 * i + 1) / int(2 * Pages::kButtons.size());
+            const uint32_t ink = i == chosen ? kBack : kWhite;
+            canvas.box({middle - 44, 648, 88, 88}, i == chosen ? kWhite : kChosen, 44);
+            drawSign(canvas, Pages::kButtons[i], casting.isPaused, middle, 692, ink);
+        }
+        canvas.text(nameOf(Pages::kButtons[chosen], casting.isPaused), {kMargin, 750, kInside, 36}, 25, kWhite, Canvas::Align::Centre);
+
+        canvas.box({kMargin, 838, kInside, 2}, kChosen);
+        canvas.text("TV volume", {kMargin, 862, kInside, 32}, 23, kSoft);
+        canvas.text(std::to_string(casting.volume) + "%", {kMargin, 862, kInside, 32}, 23, kSoft, Canvas::Align::Right);
+        canvas.box({kMargin, 908, kInside, 8}, kChosen, 4);
+        canvas.box({kMargin, 908, kInside * casting.volume / 100, 8}, kWhite, 4);
+    }
+
+    static const char* nameOf(Act button, bool isPaused) {
+        switch (button) {
+            case Act::JumpBack: return "Back 10 seconds";
+            case Act::JumpOn: return "Forward 10 seconds";
+            case Act::Off: return "Stop casting";
+            default: return isPaused ? "Play" : "Pause";
+        }
+    }
+
+    static void drawSign(Canvas& canvas, Act button, bool isPaused, int x, int y, uint32_t ink) {
+        if (button == Act::JumpBack || button == Act::JumpOn)
+            return canvas.text(button == Act::JumpBack ? "-10" : "+10", {x - 44, y - 44, 88, 88}, 30, ink, Canvas::Align::Centre);
+        if (button == Act::Off) return canvas.box({x - 15, y - 15, 30, 30}, ink, 4);
+        if (!isPaused) return canvas.box({x - 16, y - 18, 11, 36}, ink, 2), canvas.box({x + 5, y - 18, 11, 36}, ink, 2);
+        for (int right = 0; right < 34; ++right) canvas.box({x - 13 + right, y - 20 + right * 20 / 34, 1, 2 * (20 - right * 20 / 34)}, ink);
+    }
+
+    static std::vector<uint32_t> enlarged(const Preview& from, const Canvas::Box& to) {
+        std::vector<uint32_t> pixels(size_t(to.width) * to.height);
+        const auto place = [](int at, int size, int sizeFrom) { return std::clamp((float(at) + 0.5f) * float(sizeFrom) / float(size) - 0.5f, 0.0f, float(sizeFrom - 1)); };
+        for (int y = 0; y < to.height; ++y)
+            for (int x = 0; x < to.width; ++x) {
+                const float across = place(x, to.width, kPreviewWidth), down = place(y, to.height, kPreviewHeight);
+                const int left = int(across), top = int(down), right = std::min(left + 1, kPreviewWidth - 1), bottom = std::min(top + 1, kPreviewHeight - 1);
+                const float toRight = across - float(left), toBottom = down - float(top);
+                uint32_t pixel = 0;
+                for (int shift = 0; shift < 24; shift += 8) {
+                    const auto part = [&](int column, int row) { return float(from[size_t(row) * kPreviewWidth + column] >> shift & 255); };
+                    const float above = part(left, top) * (1 - toRight) + part(right, top) * toRight;
+                    const float below = part(left, bottom) * (1 - toRight) + part(right, bottom) * toRight;
+                    pixel |= uint32_t(above * (1 - toBottom) + below * toBottom + 0.5f) << shift;
+                }
+                pixels[size_t(y) * to.width + x] = pixel;
+            }
+        return pixels;
     }
 
     static void drawOn(Canvas& canvas, int x, int y) {

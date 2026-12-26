@@ -1,4 +1,4 @@
-"""What each channel has to choose from, for the phone in the game: its programmes and their preview pictures."""
+"""What each channel has, and the preview pictures of its videos for the phone in the game."""
 
 import subprocess
 import time
@@ -40,14 +40,14 @@ class Catalogue:
     def item(self, url: str) -> Item | None:
         return self._items.get(url)
 
-    def picture(self, url: str, youtube: YouTube, plex: Plex) -> bytes:
+    def picture(self, url: str, youtube: YouTube) -> bytes:
         """PICTURE_BYTES of BGRA. Raises LookupFailed when there is none."""
         if picture := self._pictures.get(url):
             return picture
         item = self.item(url)
         if not item:
             raise LookupFailed("nothing on the list has that address")
-        picture = shrink((plex if url.startswith("/") else youtube).picture(item))
+        picture = shrink(youtube.picture(item))
         self._pictures[url] = picture
         if len(self._pictures) > MOST_PICTURES:
             self._pictures.popitem(last=False)

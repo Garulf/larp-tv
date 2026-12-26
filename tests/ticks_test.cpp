@@ -48,10 +48,14 @@ static void ticksArriveInOrderAndOldOnesAreSkipped() {
     CHECK(heard == "Shi");
     CHECK(queue.size() == 2);
     const TickPtr first = queue.pop();
-    CHECK(first->picture.back() == 5 && first->sound[0] == 0x0505);
-    CHECK(queue.pop()->picture.front() == 6);
+    CHECK(first->picture.back() == 5 && first->sound[0] == 0x0505 && first->number == 0);
+    const TickPtr second = queue.pop();
+    CHECK(second->picture.front() == 6 && second->number == 1);
     CHECK(!queue.pop());
     CHECK(!receiveOne(queue, wire));
+    queue.retune(3);
+    queue.push(queue.empty(3));
+    CHECK(queue.pop()->number == 0);
 }
 
 static void brokenMessagesEndTheConnection() {

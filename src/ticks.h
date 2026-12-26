@@ -20,7 +20,7 @@ constexpr size_t kSoundBytes = kSamples * sizeof(int16_t);
 constexpr uint32_t kMaxText = 1 << 20;
 
 struct Tick {
-    uint32_t generation = 0;
+    uint32_t generation = 0, number = 0;  // the number counts from 0 in each generation
     std::array<int16_t, kSamples> sound;
     std::vector<uint8_t> picture = std::vector<uint8_t>(kPictureBytes);
 };
@@ -37,6 +37,7 @@ public:
     void retune(uint32_t generation) {
         std::lock_guard lock(shared_->mutex);
         shared_->generation = generation;
+        shared_->pushed = 0;
         for (auto& tick : shared_->ready) shared_->free.push_back(std::move(tick));
         shared_->ready.clear();
         shared_->changed.notify_all();
@@ -56,8 +57,9 @@ public:
 
     void push(std::unique_ptr<Tick> tick) {
         std::lock_guard lock(shared_->mutex);
-        if (tick->generation == shared_->generation) shared_->ready.push_back(std::move(tick));
-        else shared_->giveBack(std::move(tick));
+        if (tick->generation != shared_->generation) return shared_->giveBack(std::move(tick));
+        tick->number = shared_->pushed++;
+        shared_->ready.push_back(std::move(tick));
     }
 
     void giveBack(std::unique_ptr<Tick> tick) {
@@ -96,7 +98,7 @@ private:
         std::condition_variable changed;
         std::vector<std::unique_ptr<Tick>> free;
         std::deque<std::unique_ptr<Tick>> ready;
-        uint32_t generation = 0;
+        uint32_t generation = 0, pushed = 0;
         bool closed = false;
 
         void giveBack(std::unique_ptr<Tick> tick) {

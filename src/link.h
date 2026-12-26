@@ -4,6 +4,7 @@
 #include <windows.h>
 #include <atomic>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <utility>
@@ -48,6 +49,12 @@ public:
     std::vector<std::pair<std::string, phone::Preview>> takePreviews() {
         std::lock_guard lock(mutex_);
         return std::exchange(previews_, {});
+    }
+    // Once, when the cast of GENERATION is over: "" when the video ended, or why it could not be played.
+    std::optional<std::string> takeEnd(uint32_t generation) {
+        std::lock_guard lock(mutex_);
+        if (!end_ || end_->first != generation) return {};
+        return std::exchange(end_, std::nullopt)->second;
     }
     void setStatus(const std::string& text) {
         std::lock_guard lock(mutex_);
@@ -118,6 +125,7 @@ private:
                 std::lock_guard lock(mutex_);
                 if (kind == 'L') channels_ = ticks::parseChannels(text);
                 if (kind == 'S' && current) status_ = std::move(text);
+                if (kind == 'E') end_ = {generation, std::move(text)};
                 if (kind == 'V') listings_.push_back(phone::parseListing(text));
                 if (kind == 'P') previews_.push_back(previewOf(text));
             });
@@ -140,6 +148,7 @@ private:
     std::vector<ticks::Channel> channels_;
     std::vector<phone::Listing> listings_;
     std::vector<std::pair<std::string, phone::Preview>> previews_;
+    std::optional<std::pair<uint32_t, std::string>> end_;
     std::string status_;
     std::atomic<bool> ending_{false}, connected_{false};
     std::thread thread_;

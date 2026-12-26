@@ -90,14 +90,14 @@ def episode(key, show, number, title):
 
 
 RED = [
-    {**episode("101", "Red Show", 1, "Rouge"), "art": "/art/10", "thumb": "/thumb/101"},
+    episode("101", "Red Show", 1, "Rouge"),
     episode("102", "Red Show", 2, "Crimson"),
 ]
 BLUE = [episode("111", "Blue, Green & Co", 1, "Azure")]
 SHORT = [{**episode(key, "Short Show", n, "Lime"), "duration": 4000} for n, key in enumerate(("121", "122", "123"), 1)]
 LIKED = {"rating": 8.1, "audienceRating": 7.0}
 FILMS = [
-    programme("201", "Red Film", year=1999, art="/art/201", thumb="/thumb/201", **LIKED),
+    programme("201", "Red Film", year=1999, **LIKED),
     programme("202", "Blue Film"),
     programme("203", "Green Film"),
 ]
@@ -169,8 +169,6 @@ def plex(tmp_path, clips):
                 return self.send_error(401)
             if parts.path.startswith("/library/parts/"):
                 return self.file(Path(films[parts.path.split("/")[3]]).read_bytes())
-            if parts.path == "/photo/:/transcode":
-                return self.file(Path(clips["blue"]).read_bytes())
             if parts.path.endswith("/universal/start"):
                 return self.file(Path(films[query["path"].rsplit("/", 1)[1]]).read_bytes())
             content = json.dumps({"MediaContainer": plex_answer(parts.path, query)}).encode()

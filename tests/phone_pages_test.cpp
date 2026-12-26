@@ -17,7 +17,7 @@ static void readsListings() {
 
 static void goesInAndOut() {
     Pages pages;
-    Now now{{{"a", "A"}, {"b", "B"}, {"c", "C"}}, "", ""};
+    Now now{{{"a", "A"}, {"b", "B"}, {"c", "C"}}, "", "", {}};
     const auto press = [&](Press what) {
         const Choice choice = pages.press(what);
         pages.update(now, 2);
@@ -36,7 +36,7 @@ static void goesInAndOut() {
     press(Press::Up);  // from the first to the last
     CHECK(pages.selected() == 2 && pages.first() == 1);
     choice = press(Press::Select);
-    CHECK(choice.act == Act::Play && choice.channel == "b" && choice.video == "v2");
+    CHECK(choice.act == Act::Cast && choice.channel == "b" && choice.video.url == "v2" && choice.video.title == "Second" && choice.video.seconds == 20);
     CHECK(press(Press::Back).act == Act::None && !pages.inChannel() && pages.selected() == 1);
     CHECK(pages.rows().size() == 5 && pages.rows()[1].isOn);
     press(Press::Up), press(Press::Up);
@@ -49,9 +49,47 @@ static void goesInAndOut() {
     CHECK(press(Press::Back).act == Act::Close);
 }
 
+static void tunesToPlexChannelsAtOnce() {
+    Pages pages;
+    const Now now{{{"plex show: House", "House"}}, "", "", {}};
+    pages.update(now, 5);
+    const Choice choice = pages.press(Press::Select);
+    CHECK(choice.act == Act::Watch && choice.channel == "plex show: House" && !pages.inChannel());
+}
+
+static void controlsWhatIsCast() {
+    Pages pages;
+    Now now{{{"a", "A"}}, "", "", Casting{"v2", "Second", "A", 20, 3, 70}};
+    const auto press = [&](Press what) {
+        const Choice choice = pages.press(what);
+        pages.update(now, 5);
+        return choice;
+    };
+    pages.receive(parseListing("a\nv1\t10\tFirst\nv2\t20\tSecond"));
+    pages.update(now, 5);
+    CHECK(pages.rows().size() == 3 && !pages.rows()[0].isOn);
+    press(Press::Select);
+    CHECK(!pages.rows()[1].isOn && pages.rows()[2].isOn);
+    pages.openControls();
+    CHECK(pages.onControls() && !pages.isOnJump() && press(Press::Select).act == Act::PauseOrPlay);
+    CHECK(press(Press::Up).act == Act::Louder && press(Press::Down).act == Act::Quieter);
+    press(Press::Left), press(Press::Left);
+    CHECK(press(Press::Select).act == Act::JumpBack && pages.isOnJump());
+    press(Press::Right), press(Press::Right);
+    CHECK(press(Press::Select).act == Act::JumpOn);
+    press(Press::Right), press(Press::Right);
+    CHECK(press(Press::Select).act == Act::Off);
+    CHECK(press(Press::Back).act == Act::None && !pages.onControls() && pages.inChannel());
+    press(Press::Back), press(Press::Down);
+    CHECK(press(Press::Select).act == Act::None && pages.onControls() && pages.button() == 1);
+    now.casting.reset();
+    pages.update(now, 5);
+    CHECK(!pages.onControls() && pages.rows().size() == 1);
+}
+
 static void asksAgainAfterAProblem() {
     Pages pages;
-    const Now now{{{"a", "A"}}, "", ""};
+    const Now now{{{"a", "A"}}, "", "", {}};
     pages.update(now, 5);
     pages.press(Press::Select);
     pages.receive(parseListing("a\n!Plex did not answer"));
@@ -77,6 +115,8 @@ static void repeatsWhileHeld() {
 int main() {
     readsListings();
     goesInAndOut();
+    tunesToPlexChannelsAtOnce();
+    controlsWhatIsCast();
     asksAgainAfterAProblem();
     repeatsWhileHeld();
 }

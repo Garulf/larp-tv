@@ -1,5 +1,6 @@
 // YouTube channels on the game's TVs. The helper (helper/larp_tv) fetches them; this shows and plays what it sends.
 #include "carrier.h"
+#include "cast.h"
 #include "glow.h"
 #include "link.h"
 #include <xinput.h>
@@ -106,7 +107,7 @@ private:
     static constexpr float kNear = 10, kForget = 60, kSameTv = 0.5f;
     static constexpr float kLitDims = 3;  // a TV that plays a movie shines by itself: brightness 3 looks like the game's channels
     static constexpr float kOffNeeds = 3;  // the same TV switched off gives no light, in rooms that are mostly dim
-    static constexpr uint64_t kLostMs = 3000, kSpinnerMs = 33, kLetGoMs = 150, kHeldTooLongMs = 2000;
+    static constexpr uint64_t kLostMs = 3000, kSpinnerMs = 33, kLetGoMs = 150, kHeldTooLongMs = 2000, kLastSoundMs = 500;
 
     MenuModel model() const {
         std::string status = link_.connected() ? link_.status() : "The TV helper is not running";
@@ -130,7 +131,7 @@ private:
             case Act::Remove: link_.say("remove " + choice.text); break;
             case Act::Add: link_.say("add " + choice.text); break;
             case Act::Skip: link_.say("next " + std::to_string(generation_)); break;
-            case Act::Off: turnOff(); break;
+            case Act::Off: stopPlaying(); break;
             case Act::Quieter: setVolume(volume_ - 5); break;
             case Act::Louder: setVolume(volume_ + 5); break;
             case Act::Darker: setBrightness(brightness_ - 1); break;
@@ -230,21 +231,41 @@ private:
         if (phone_.wasOpened()) {
             link_.say("list");
             phoneNotice_ = watching() || isTvNear() ? "" : kNoTv;
+            if (cast_.isOn()) phone_.openControls();
         }
-        const phone::Choice choice = phone_.frame({{link_.channels(), url_, link_.status()}, phoneFoot()});
+        const phone::Choice choice = phone_.frame({phoneNow(), phoneFoot()});
         if (choice.act != phone::Act::None) phoneNotice_.clear();
         switch (choice.act) {
             case phone::Act::None: case phone::Act::Close: break;
             case phone::Act::List: link_.say("videos " + choice.channel); break;
-            case phone::Act::Watch: case phone::Act::Play: tuneFromPhone(choice); break;
+            case phone::Act::Watch: if (takeNearestTv()) tuneHere(choice.channel); break;
+            case phone::Act::Cast: castFromPhone(choice); break;
+            case phone::Act::JumpBack: jump(-cast::Cast::kJump); break;
+            case phone::Act::JumpOn: jump(cast::Cast::kJump); break;
+            case phone::Act::PauseOrPlay: pauseOrPlay(); break;
+            case phone::Act::Quieter: setVolume(volume_ - 5); break;
+            case phone::Act::Louder: setVolume(volume_ + 5); break;
             case phone::Act::Skip: link_.say("next " + std::to_string(generation_)); break;
-            case phone::Act::Off: turnOff(); break;
+            case phone::Act::Off: stopPlaying(); break;
         }
         if (const std::string videos = phone_.wantedPreviews(); !videos.empty()) link_.say("pictures" + videos);
+    }
+    phone::Now phoneNow() const {
+        phone::Now now{link_.channels(), url_, link_.status(), {}};
+        if (!cast_.isOn()) return now;
+        const cast::Video& video = cast_.video();
+        now.watching.clear();
+        now.casting = {video.url, video.title, nameOf(now.channels, video.channel), video.seconds, int(cast_.position()), volume_, cast_.isPaused(), cast_.isLoading()};
+        return now;
+    }
+    static std::string nameOf(const std::vector<ticks::Channel>& channels, const std::string& url) {
+        const auto found = std::ranges::find(channels, url, &ticks::Channel::url);
+        return found == channels.end() ? "" : found->name;
     }
     phone::Foot phoneFoot() const {
         if (!link_.connected()) return {"TV", "The TV helper is not running"};
         if (!phoneNotice_.empty()) return {"TV", phoneNotice_};
+        if (cast_.isOn()) return {cast_.isPaused() ? "PAUSED ON TV" : "CASTING TO TV", cast_.video().title};
         const std::string status = link_.status();
         if (watching()) return {"NOW ON TV", status};
         return {"TV", status.empty() ? "Choose something to watch" : status};
@@ -254,18 +275,66 @@ private:
         return world::nearestTv(world::player(), kNear, tv);
     }
 
-    // On the TV nearest to the player, also when another one is on.
-    void tuneFromPhone(const phone::Choice& choice) {
+    // The phone plays on the TV nearest to the player, also when another one is on.
+    bool takeNearestTv() {
         game::Object tv;
-        if (!link_.connected()) return;
+        if (!link_.connected()) return false;
         if (!world::nearestTv(world::player(), kNear, tv)) {
             phoneNotice_ = kNoTv;
-            return;
+            return false;
         }
         if (watching() && game::distance(tv.position, tv_.position) > kSameTv) turnOff();
         if (!watching()) tv_ = tv;
-        tvNear_ = true;
-        tuneHere(choice.channel, choice.video);
+        return tvNear_ = true;
+    }
+
+    void castFromPhone(const phone::Choice& choice) {
+        if (!takeNearestTv() || !lightUp()) return;
+        if (!cast_.isOn()) before_ = url_;
+        url_ = choice.channel;
+        cast_.begin({choice.channel, choice.video.url, choice.video.title, choice.video.seconds}, GetTickCount64());
+        lastDrawn_ = nullptr;
+        hush();
+        phone_.openControls();
+        game::log("cast %s", choice.video.url.c_str());
+    }
+
+    void pauseOrPlay() {
+        cast_.pauseOrPlay(GetTickCount64());
+        if (cast_.isPaused()) hush();
+    }
+
+    void jump(int seconds) {
+        cast_.jump(seconds, GetTickCount64());
+        if (cast_.isPaused()) return;
+        lastDrawn_ = nullptr;
+        hush();
+    }
+
+    // Nothing more of what plays now, while the TV stays ours.
+    void hush() {
+        queue_.retune(++generation_);
+        link_.say("stop " + std::to_string(generation_));
+    }
+
+    void keepCasting() {
+        const uint64_t now = GetTickCount64();
+        if (const auto start = cast_.takeStart(now)) {
+            queue_.retune(++generation_);
+            link_.say("cast " + std::to_string(generation_) + " " + std::to_string(*start) + " " + cast_.video().url + " " + cast_.video().channel);
+        }
+        if (const auto problem = link_.takeEnd(generation_)) {
+            if (!problem->empty()) phoneNotice_ = "Can't play it: " + *problem;
+            endsAt_ = now + (problem->empty() ? kLastSoundMs : 0);
+        }
+        if (endsAt_ && queue_.size()) endsAt_ = now + kLastSoundMs;  // the end of the video still waits to be played
+        if (endsAt_ && now >= endsAt_) stopPlaying();
+    }
+
+    // After a cast the TV goes back to what it was on.
+    void stopPlaying() {
+        const bool goesBack = cast_.isOn() && !before_.empty();
+        goesBack ? tuneHere(before_) : turnOff();
     }
 
     void tune(const std::string& url) {
@@ -277,28 +346,35 @@ private:
         tuneHere(url);
     }
 
-    // VIDEO is one of the channel's to begin with; without it the channel is where its clock says.
-    void tuneHere(const std::string& url, const std::string& video = "") {
-        if (!watching()) {
-            if (!picture_.isMade() && !picture_.create()) return link_.setStatus("The game made no picture for the TV");
-            if (!screen_.attach(tv_)) {
-                screen_.detach();
-                return link_.setStatus("This TV can't be used");
-            }
-        }
+    // Makes the TV ours, if it isn't yet.
+    bool lightUp() {
+        if (watching()) return true;
+        if (!picture_.isMade() && !picture_.create()) return link_.setStatus("The game made no picture for the TV"), false;
+        if (screen_.attach(tv_)) return true;
+        screen_.detach();
+        return link_.setStatus("This TV can't be used"), false;
+    }
+
+    void tuneHere(const std::string& url) {
+        if (!lightUp()) return;
+        endCast();
         url_ = url;
         lastDrawn_ = nullptr;
         queue_.retune(++generation_);
-        const std::string generation = std::to_string(generation_);
-        link_.say(video.empty() ? "tune " + generation + " " + url : "play " + generation + " " + video + " " + url);
-        game::log("tuned to %s %s", url.c_str(), video.c_str());
+        link_.say("tune " + std::to_string(generation_) + " " + url);
+        game::log("tuned to %s", url.c_str());
+    }
+
+    void endCast() {
+        cast_.end();
+        endsAt_ = 0;
     }
 
     void turnOff() {
+        endCast();
         screen_.detach();
         url_.clear();
-        queue_.retune(++generation_);
-        link_.say("stop " + std::to_string(generation_));
+        hush();
         link_.setStatus("");
         voice::Voice::carry(nullptr, voice::kNoMovie);
         carrier_.close();
@@ -306,11 +382,13 @@ private:
 
     void watch() {
         if (!link_.connected() || game::distance(world::player(), tv_.position) > kForget) return turnOff();
-        if (!screen_.alive() && !findAgain()) return;
+        if (cast_.isOn()) keepCasting();
+        if (!watching() || (!screen_.alive() && !findAgain())) return;
         voice::Voice::setVolume(volume_ / 100.0f);
         voice::Voice::carry(&feed_, movieOnTv());
         ticks::TickPtr tick = voice::Voice::heard();
         if (tick && tick->generation != generation_) tick = nullptr;  // still the channel before
+        if (tick && cast_.isOn()) cast_.show(tick->number);
         if (tick && tick.get() != lastDrawn_) {
             lastDrawn_ = tick.get();
             draw([&](uint8_t* pixels, uint32_t pitch) {
@@ -413,13 +491,15 @@ private:
     float light_ = 1;
     Glow glow_{light_};
     game::Object tv_;
-    std::string url_;
+    std::string url_;     // the channel on the TV, or that of the video cast to it
+    std::string before_;  // the channel to go back to after the cast, or nothing
+    cast::Cast cast_;
     bool tvNear_ = false, closing_ = false;
     int owner_ = 0;
     uint32_t generation_ = 0, picturesShown_ = 0;
     double msDrawing_ = 0;
     const ticks::Tick* lastDrawn_ = nullptr;
-    uint64_t nextSpinner_ = 0, nextSearch_ = 0, lostAt_ = 0, closedAt_ = 0, closingSince_ = 0;
+    uint64_t nextSpinner_ = 0, nextSearch_ = 0, lostAt_ = 0, closedAt_ = 0, closingSince_ = 0, endsAt_ = 0;
 };
 
 static std::unique_ptr<Television> television;

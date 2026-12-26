@@ -2,9 +2,11 @@
 // here (tests/phone_pages_test.cpp).
 #pragma once
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstdlib>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 #include "ticks.h"
@@ -43,23 +45,33 @@ inline std::string length(int seconds) {
     return (hours ? std::to_string(hours) + ":" + two(minutes) : std::to_string(minutes)) + ":" + two(seconds % 60);
 }
 
-enum class Press { Up, Down, Select, Back };
-enum class Act { None, List, Watch, Play, Skip, Off, Close };
+enum class Press { Up, Down, Left, Right, Select, Back };
+enum class Act { None, List, Watch, Cast, Skip, Off, JumpBack, PauseOrPlay, JumpOn, Louder, Quieter, Close };
 
 struct Choice {
     Act act = Act::None;
-    std::string channel, video;
+    std::string channel;
+    Video video;
+};
+
+struct Casting {
+    std::string video, title, channel;
+    int seconds = 0, position = 0, volume = 0;
+    bool isPaused = false, isLoading = false;
+    bool operator==(const Casting&) const = default;
 };
 
 struct Now {
     std::vector<ticks::Channel> channels;
-    std::string watching;  // the channel's address
-    std::string title;     // of the video on the TV
+    std::string watching;  // the address of the channel the TV is tuned to
+    std::string title;     // of what that channel shows
+    std::optional<Casting> casting;
 };
 
 class Pages {
 public:
-    enum class Kind { Channel, Everything, Video, Skip, Off };
+    enum class Kind { Channel, Everything, Video, Controls, Skip, Off };
+    static constexpr std::array kButtons{Act::JumpBack, Act::PauseOrPlay, Act::JumpOn, Act::Off};
     struct Row {
         Kind kind;
         std::string label, url;
@@ -79,9 +91,21 @@ public:
         return found == listings_.end() ? "" : found->second.problem;
     }
 
+    // The controls of what the phone casts are on top of the page they were opened from.
+    bool onControls() const { return controls_; }
+    const std::optional<Casting>& casting() const { return casting_; }
+    size_t button() const { return button_; }
+    bool isOnJump() const { return controls_ && (kButtons[button_] == Act::JumpBack || kButtons[button_] == Act::JumpOn); }
+
     void begin() {
         channel_.clear();
         selected_ = channelRow_ = first_ = 0;
+        controls_ = false;
+    }
+
+    void openControls() {
+        controls_ = true;
+        button_ = 1;
     }
 
     void receive(Listing listing) {
@@ -91,15 +115,20 @@ public:
 
     // SHOWN is how many rows fit on the page.
     void update(const Now& now, size_t shown) {
+        casting_ = now.casting;
+        controls_ = controls_ && casting_;
         rows_.clear();
         if (inChannel()) {
             rows_.push_back({Kind::Everything, "Watch the channel", channel_, 0, false});
             if (const auto found = listings_.find(channel_); found != listings_.end())
                 for (const Video& video : found->second.videos)
-                    rows_.push_back({Kind::Video, video.title, video.url, video.seconds, now.watching == channel_ && video.title == now.title});
+                    rows_.push_back({Kind::Video, video.title, video.url, video.seconds, casting_ ? casting_->video == video.url : now.watching == channel_ && video.title == now.title});
         } else {
             for (const auto& channel : now.channels) rows_.push_back({Kind::Channel, channel.name, channel.url, 0, channel.url == now.watching});
-            if (!now.watching.empty()) {
+            if (casting_) {
+                rows_.push_back({Kind::Controls, "Casting controls", "", 0, false});
+                rows_.push_back({Kind::Off, "Stop casting", "", 0, false});
+            } else if (!now.watching.empty()) {
                 rows_.push_back({Kind::Skip, "Next video", "", 0, false});
                 rows_.push_back({Kind::Off, "Stop playing", "", 0, false});
             }
@@ -111,8 +140,9 @@ public:
     }
 
     Choice press(Press press) {
+        if (controls_) return pressOnControls(press);
         if (press == Press::Back) {
-            if (!inChannel()) return {Act::Close, "", ""};
+            if (!inChannel()) return {Act::Close, "", {}};
             channel_.clear();
             selected_ = channelRow_;
             return {};
@@ -124,29 +154,48 @@ public:
         const Row& row = rows_[selected_];
         switch (row.kind) {
             case Kind::Channel: return open(row);
-            case Kind::Everything: return {Act::Watch, row.url, ""};
-            case Kind::Video: return {Act::Play, channel_, row.url};
-            case Kind::Skip: return {Act::Skip, "", ""};
-            case Kind::Off: return {Act::Off, "", ""};
+            case Kind::Everything: return {Act::Watch, row.url, {}};
+            case Kind::Video: return {Act::Cast, channel_, {row.url, row.label, row.seconds}};
+            case Kind::Controls: openControls(); return {};
+            case Kind::Skip: return {Act::Skip, "", {}};
+            case Kind::Off: return {Act::Off, "", {}};
         }
         return {};
     }
 
 private:
-    // Asked for again each time: there may be new videos. The old list shows until the answer comes.
+    static bool isOnPlex(const std::string& url) { return url.starts_with("plex "); }
+
+    Choice pressOnControls(Press press) {
+        switch (press) {
+            case Press::Up: return {Act::Louder, "", {}};
+            case Press::Down: return {Act::Quieter, "", {}};
+            case Press::Left: button_ -= button_ > 0; break;
+            case Press::Right: button_ += button_ + 1 < kButtons.size(); break;
+            case Press::Select: return {kButtons[button_], "", {}};
+            case Press::Back: controls_ = false; break;
+        }
+        return {};
+    }
+
+    // A Plex channel is only for tuning in to. The videos of a YouTube channel are asked for again each time: there may be
+    // new ones. The old list shows until the answer comes.
     Choice open(const Row& row) {
+        if (isOnPlex(row.url)) return {Act::Watch, row.url, {}};
         channel_ = row.url;
         title_ = row.label;
         channelRow_ = selected_;
         selected_ = first_ = 0;
         if (const auto found = listings_.find(channel_); found != listings_.end() && !found->second.problem.empty()) listings_.erase(found);
-        return {Act::List, channel_, ""};
+        return {Act::List, channel_, {}};
     }
 
     std::map<std::string, Listing> listings_;
     std::vector<Row> rows_;
     std::string channel_, title_;
-    size_t selected_ = 0, channelRow_ = 0, first_ = 0;
+    size_t selected_ = 0, channelRow_ = 0, first_ = 0, button_ = 1;
+    std::optional<Casting> casting_;
+    bool controls_ = false;
 };
 
 // Presses from what is held down: at once, and again and again while it stays down.

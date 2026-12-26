@@ -2,18 +2,21 @@
 
 The plugin connects, says HELLO and sends one command a line:
   list | tune GENERATION URL | stop GENERATION | next GENERATION | add TEXT | remove URL
-  videos URL | play GENERATION VIDEO URL | pictures VIDEO...
-URL is a channel's address and VIDEO that of a programme on it. Each "pictures" replaces the one before.
+  videos URL | cast GENERATION SECONDS VIDEO URL | pictures VIDEO...
+URL is a channel's address and VIDEO that of a video on it. Each "pictures" replaces the one before.
+"cast" plays that one video from SECONDS on. To pause, the plugin says "stop", and casts again to go on.
 It gets messages: a header (type, generation, length) and the content.
   L  the channels, one a line: url TAB name        S  a status line for the menu
   V  what a channel has to choose from: its url, then a line for each programme, VIDEO TAB seconds TAB title,
      or one line with "!" and why there is nothing
+  E  a cast is over: nothing when the video ended, or why it could not be played
   P  a preview picture: VIDEO, a line break, and 192 x 108 pixels of BGRA, or nothing when it has none
   T  a tick: SOUND_BYTES of s16le stereo, then PICTURE_BYTES of RGBA
 A tick or status of an older generation than the plugin's last tune or stop is dropped there.
 """
 
 import argparse
+import contextlib
 import logging
 import socket
 import struct
@@ -21,6 +24,7 @@ import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 
 from .catalogue import Catalogue
@@ -35,11 +39,12 @@ from .youtube import YouTube
 HELLO = b"larp-tv 1"
 PORT = 47610
 HEADER = struct.Struct("<4sII")
-LIST, STATUS, TICK, VIDEOS, PICTURE = (kind + b"\0\0\0" for kind in (b"L", b"S", b"T", b"V", b"P"))
+LIST, STATUS, TICK, VIDEOS, PICTURE, ENDED = (kind + b"\0\0\0" for kind in (b"L", b"S", b"T", b"V", b"P", b"E"))
 MAX_LINE = 4096
 FAILURES = 3
 PICTURES_AT_ONCE = 4
 READY_SECONDS = 10  # how long before the end of a programme the next one is started
+KEPT_SECONDS = 3 * 3600  # YouTube's addresses of a video work for about six hours
 
 log = logging.getLogger("larp-tv")
 
@@ -64,8 +69,30 @@ class Stations:
         self._schedules[url] = (time.time(), schedule)
 
 
+class LastCast:
+    """Where the video that was cast last can be read, so that it goes on at once after a pause or a jump."""
+
+    def __init__(self):
+        self._url, self._found, self._stream = "", 0.0, None
+
+    def get(self, url: str) -> Stream | None:
+        return self._stream if url == self._url and time.time() - self._found < KEPT_SECONDS else None
+
+    def keep(self, url: str, stream: Stream) -> None:
+        self._url, self._found, self._stream = url, time.time(), stream
+
+
+@dataclass(frozen=True)
+class Cast:
+    """One video from the phone, to be played from OFFSET on."""
+
+    item: Item
+    offset: float
+    last: LastCast
+
+
 class Broadcast:
-    """One channel on the air for one viewer, until stop()."""
+    """One channel, or one video cast from it, on the air for one viewer until stop()."""
 
     def __init__(
         self,
@@ -76,10 +103,10 @@ class Broadcast:
         plex: Plex,
         send: Callable[..., None],
         status: Callable[[str], None],
-        chosen: Item | None = None,
+        cast: Cast | None = None,
     ):
         self._channel, self._stations, self._youtube, self._plex = channel, stations, youtube, plex
-        self._catalogue, self._chosen = catalogue, chosen
+        self._catalogue, self._cast = catalogue, cast
         self._send, self._status = send, status
         self._stopped = threading.Event()
         self._decoder: Decoder | None = None
@@ -87,7 +114,7 @@ class Broadcast:
         self._skip = False
         self._lookups = ThreadPoolExecutor(max_workers=2)
         self._ahead: tuple[str, Future] | None = None
-        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread = threading.Thread(target=self._run_cast if cast else self._run, daemon=True)
 
     def start(self) -> None:
         self._thread.start()
@@ -127,13 +154,36 @@ class Broadcast:
             if not self._stopped.is_set():
                 self._status("Off the air: the stream could not be played")
 
+    def _run_cast(self) -> None:
+        reason = ""
+        try:
+            self._status("Casting...")
+            if not self._play_cast(self._cast):
+                reason = "the video could not be played"
+        except (Cancelled, LookupFailed, OSError, RuntimeError) as problem:
+            reason = str(problem)
+        if self._stopped.is_set():
+            return
+        if reason:
+            log.info("%s: %s", self._cast.item.title, reason)
+        with contextlib.suppress(OSError):
+            self._send(ENDED, plain(reason).encode())
+
+    def _play_cast(self, cast: Cast) -> bool:
+        kept = cast.last.get(cast.item.url)
+        if kept and self._play(kept, None, cast.offset):
+            return True
+        for _ in range(2):  # YouTube turns an address down now and then. A new one mostly works.
+            if self._stopped.is_set() or self._skip:
+                break
+            stream = self._youtube.stream(cast.item.url)
+            cast.last.keep(cast.item.url, stream)
+            if self._play(stream, None, cast.offset):
+                return True
+        return self._skip
+
     def _play_one(self) -> bool:
         source, schedule = self._channel.source, None
-        chosen, self._chosen = self._chosen, None
-        if chosen:
-            schedule = self._schedule() or Schedule([chosen], time.time())
-            schedule.play(chosen, time.time())
-            return self._play_programmes(schedule)
         if source.kind == "video":
             return self._play(self._youtube.stream(source.url), None, 0)
         if source.kind == "channel":
@@ -274,6 +324,7 @@ class Session:
         self._catalogue = catalogue
         self._pictures = ThreadPoolExecutor(max_workers=PICTURES_AT_ONCE)
         self._wanted: list[str] = []
+        self._last_cast = LastCast()
         self._youtube, self._plex = youtube, plex
         self._sending = threading.Lock()
         self._broadcast: Broadcast | None = None
@@ -305,9 +356,9 @@ class Session:
         elif command == "tune":
             generation, _, url = rest.partition(" ")
             self._tune(int(generation), url)
-        elif command == "play":
-            generation, video, url = rest.split(" ", 2)
-            self._tune(int(generation), url, video)
+        elif command == "cast":
+            generation, seconds, video, url = rest.split(" ", 3)
+            self._start_cast(int(generation), float(seconds), video, url)
         elif command == "videos":
             threading.Thread(target=self._list_videos, args=(rest,), daemon=True).start()
         elif command == "pictures":
@@ -326,15 +377,23 @@ class Session:
             self._channels.remove(rest)
             self._send_channels()
 
-    def _tune(self, generation: int, url: str, video: str = "") -> None:
+    def _tune(self, generation: int, url: str) -> None:
         self._stop()
         self._generation = generation
         channel = self._channels.find(url)
         if not channel:
             return self._status(generation, "That channel is not on the list any more")
-        chosen = self._catalogue.item(video)
-        if video and not chosen:
-            return self._status(generation, "That video is not on the list any more")
+        self._start(generation, channel)
+
+    def _start_cast(self, generation: int, seconds: float, video: str, url: str) -> None:
+        self._stop()
+        self._generation = generation
+        channel, item = self._channels.find(url), self._catalogue.item(video)
+        if not channel or not item:
+            return self._send(ENDED, generation, b"it is not on the list any more")
+        self._start(generation, channel, Cast(item, seconds, self._last_cast))
+
+    def _start(self, generation: int, channel: Channel, cast: Cast | None = None) -> None:
         self._broadcast = Broadcast(
             channel,
             self._stations,
@@ -343,7 +402,7 @@ class Session:
             self._plex(),
             lambda kind, *parts: self._send(kind, generation, *parts),
             lambda text: self._status(generation, text),
-            chosen,
+            cast,
         )
         self._broadcast.start()
 
@@ -368,10 +427,9 @@ class Session:
 
     def _list_videos(self, url: str) -> None:
         channel = self._channels.find(url)
-        lines = []
         try:
-            for item in self._catalogue.programmes(channel, self._youtube(), self._plex()) if channel else []:
-                lines.append(f"{item.url}\t{item.duration:.0f}\t{plain(item.title)}")
+            items = self._catalogue.programmes(channel, self._youtube(), self._plex()) if channel else []
+            lines = [f"{item.url}\t{item.duration:.0f}\t{plain(item.title)}" for item in items] or ["!it has no videos"]
         except LookupFailed as reason:
             log.info("videos of %s: %s", url, reason)
             lines = [f"!{plain(str(reason))}"]
@@ -381,7 +439,7 @@ class Session:
         if video not in self._wanted:
             return
         try:
-            picture = self._catalogue.picture(video, self._youtube(), self._plex())
+            picture = self._catalogue.picture(video, self._youtube())
         except LookupFailed as reason:
             log.info("picture of %s: %s", video, reason)
             picture = b""
