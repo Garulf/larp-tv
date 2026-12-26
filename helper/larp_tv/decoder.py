@@ -21,7 +21,7 @@ SILENCE = bytes(SOUND_BYTES)
 STALL_SECONDS = 20
 LATE_SOUND_SECONDS = 2
 PIPE_BYTES = 1 << 20
-EVEN_LOUDNESS = "loudnorm=I=-16:TP=-1.5:LRA=11,"
+EVEN_LOUDNESS = "dynaudnorm=f=100:g=9:p=0.5:m=8,"  # looks ahead for less than the pictures that can wait
 PROTOCOLS = "pipe,http,https,tcp,tls,crypto"
 
 FILTER = (
@@ -56,7 +56,7 @@ def ffmpeg_command(
 def input_list(source: Input, start: float) -> str:
     """The input as ffmpeg's concat format, which can hold what must not be in the command line."""
     lines = ["ffconcat version 1.0", f"file '{source.url}'", f"option headers '{source.secret_header}'"]
-    if start > source.begins_at:
+    if start - source.begins_at >= 1:
         lines.append(f"inpoint {start - source.begins_at:.2f}")
     return "\n".join(lines) + "\n"
 

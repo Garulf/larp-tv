@@ -98,7 +98,7 @@ class Plex:
             "path": url,
             "mediaIndex": 0,
             "partIndex": 0,
-            "protocol": "hls",
+            "protocol": "http",
             "offset": int(start),
             "fastSeek": 1,
             "directPlay": 0,
@@ -111,7 +111,7 @@ class Plex:
             **PLAYER,
         }
         self._ask(f"{CONVERT}decision", wish)  # without it Plex may refuse to start
-        return self._input(f"{CONVERT}start.m3u8?{urlencode(wish)}", begins_at=int(start))
+        return self._input(f"{CONVERT}start?{urlencode(wish)}", begins_at=int(start))
 
     def _end(self, session: str) -> None:
         self._fetch(f"{CONVERT}stop", {"session": session})

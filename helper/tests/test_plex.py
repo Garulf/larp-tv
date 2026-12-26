@@ -1,9 +1,11 @@
 import os
+import time
 
 import pytest
 from conftest import TOKEN
 
 from larp_tv.channels import parse_source
+from larp_tv.decoder import SILENCE, Decoder, input_list
 from larp_tv.plex import Plex
 from larp_tv.stream import Cancelled, LookupFailed
 
@@ -50,7 +52,6 @@ def test_an_unknown_name_says_what_is_close(plex):
 def test_an_ordinary_film_is_played_as_it_is_in_the_chosen_language(plex):
     stream = plex().stream("/library/metadata/201", 30)
     assert stream.video.url.endswith("/library/parts/201/file.mkv")
-    assert stream.video.begins_at == 0
     assert stream.audio is stream.video
     assert stream.audio_track == 1
     assert TOKEN in stream.video.secret_header
@@ -61,9 +62,10 @@ def test_an_ordinary_film_is_played_as_it_is_in_the_chosen_language(plex):
 def test_plex_converts_what_the_tv_can_not_show(plex, film):
     server = plex()
     stream = server.stream(f"/library/metadata/{film}", 30)
-    assert "/transcode/universal/start.m3u8" in stream.video.url
+    assert "/transcode/universal/start?" in stream.video.url
+    assert "protocol=http" in stream.video.url  # ffmpeg reads a playlist from its first piece, however late it starts
     assert "offset=30" in stream.video.url
-    assert stream.video.begins_at == 30
+    assert "inpoint" not in input_list(stream.video, 30)  # Plex begins there
     assert stream.audio_track == 0
     assert bool(stream.audio) == (film == "202")  # the other is a silent film
     assert TOKEN not in stream.video.url
@@ -108,3 +110,15 @@ def test_the_token_stays_out_of_the_process_list(plex, clips, monkeypatch):
     playing.close()
     assert TOKEN not in " ".join(commands[0])
     assert not any(TOKEN in value for value in os.environ.values())
+
+
+def test_evening_out_the_loudness_does_not_hold_up_the_picture(plex):
+    playing = Decoder(plex().stream("/library/metadata/202", 0))
+    ticks = playing.ticks()
+    next(ticks)
+    began = time.monotonic()
+    sounds = [next(ticks)[0] for _ in range(60)]
+    waited = time.monotonic() - began
+    playing.close()
+    assert waited < 10  # it takes minutes when picture and sound wait for each other
+    assert SILENCE not in sounds[15:]

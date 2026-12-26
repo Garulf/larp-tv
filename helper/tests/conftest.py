@@ -147,7 +147,7 @@ def plex(tmp_path, clips):
                 return self.send_error(401)
             if parts.path.startswith("/library/parts/"):
                 return self.file(Path(films[parts.path.split("/")[3]]).read_bytes())
-            if parts.path.endswith("/start.m3u8"):
+            if parts.path.endswith("/universal/start"):
                 return self.file(Path(films[query["path"].rsplit("/", 1)[1]]).read_bytes())
             content = json.dumps({"MediaContainer": plex_answer(parts.path, query)}).encode()
             self.answer(200, content)
