@@ -1,4 +1,5 @@
 // YouTube channels on the game's TVs. The helper (helper/larp_tv) fetches them; this shows and plays what it sends.
+#include "band.h"
 #include "carrier.h"
 #include "cast.h"
 #include "glow.h"
@@ -108,7 +109,7 @@ private:
     static constexpr float kNear = 10, kNearForApp = 30, kForget = 60, kSameTv = 0.5f;
     static constexpr float kLitDims = 3;  // a TV that plays a movie shines by itself: brightness 3 looks like the game's channels
     static constexpr float kOffNeeds = 3;  // the same TV switched off gives no light, in rooms that are mostly dim
-    static constexpr uint64_t kLostMs = 3000, kSpinnerMs = 33, kLetGoMs = 150, kHeldTooLongMs = 2000, kLastSoundMs = 500, kTellAppMs = 1000, kCodeMs = 270000;
+    static constexpr uint64_t kLostMs = 3000, kSpinnerMs = 33, kLetGoMs = 150, kHeldTooLongMs = 2000, kLastSoundMs = 500, kTellAppMs = 1000, kCodeMs = 270000, kMovieLoadsMs = 2000;
 
     MenuModel model() const {
         std::string status = link_.connected() ? link_.status() : "The TV helper is not running";
@@ -212,17 +213,20 @@ private:
     void obeyRemote() {
         auto& remote = remote::theRemote;
         const auto asked = remote.asked();
-        const bool isOff = remote.wasTurnedOff();
-        if (watching() && ((isOff && isRemotesTv()) || (asked && asked->empty()))) turnOff();
+        const auto off = remote.turnedOff();
+        const bool isOff = off && game::distance(*off, tv_.position) < kSameTv;
+        if (watching() && (isOff || (asked && asked->empty()))) turnOff();
         Vector3 at;
-        if (asked && !asked->empty() && remote.whereIsTv(at)) {
-            if (watching() && !isRemotesTv()) turnOff();
+        if (asked && !asked->empty() && (isSwitchedOn() || remote.whereIsTv(at))) {
+            if (watching() && !isSwitchedOn()) turnOff();
             if (watching() || world::nearestTv(at, kSameTv, tv_)) tuneHere(*asked);
         }
         auto channels = link_.connected() ? link_.channels() : std::vector<ticks::Channel>{};
         if (isFromApp()) channels.push_back({url_, "YouTube"});
-        remote.update(std::move(channels), watching() && isRemotesTv() ? url_ : "");
+        remote.update(std::move(channels), isSwitchedOn() ? url_ : "");
     }
+    // The game has the TV on, so its remote works on what we show there.
+    bool isSwitchedOn() const { return watching() && (isRemotesTv() || carrier_.isOnTv()); }
     bool isRemotesTv() const {
         Vector3 at;
         return remote::theRemote.whereIsTv(at) && game::distance(at, tv_.position) < kSameTv;
@@ -398,6 +402,7 @@ private:
     bool lightUp() {
         if (watching()) return true;
         if (!picture_.isMade() && !picture_.create()) return link_.setStatus("The game made no picture for the TV"), false;
+        litAt_ = GetTickCount64();
         if (screen_.attach(tv_)) return true;
         screen_.detach();
         return link_.setStatus("This TV can't be used"), false;
@@ -420,12 +425,12 @@ private:
 
     void turnOff() {
         endCast();
+        voice::Voice::carry(nullptr, voice::kNoMovie);
+        carrier_.close();
         screen_.detach();
         url_.clear();
         hush();
         link_.setStatus("");
-        voice::Voice::carry(nullptr, voice::kNoMovie);
-        carrier_.close();
     }
 
     void watch() {
@@ -433,21 +438,20 @@ private:
         if (cast_.isOn()) keepCasting();
         if (!watching() || (!screen_.alive() && !findAgain())) return;
         voice::Voice::setVolume(volume_ / 100.0f);
-        voice::Voice::carry(&feed_, movieOnTv());
+        const int movie = movieOnTv();
+        voice::Voice::carry(&feed_, movie);
+        const uint64_t now = GetTickCount64();
+        if (movie == voice::kNoMovie && now < litAt_ + kMovieLoadsMs) return;
         ticks::TickPtr tick = voice::Voice::heard();
         if (tick && tick->generation != generation_) tick = nullptr;  // still the channel before
         if (tick && cast_.isOn()) cast_.show(tick->number);
         if (tick && tick.get() != lastDrawn_) {
             lastDrawn_ = tick.get();
-            draw([&](uint8_t* pixels, uint32_t pitch) {
-                for (uint32_t y = 0; y < ticks::kHeight; ++y)
-                    glow_.light(tick->picture.data() + size_t(ticks::kWidth) * 4 * y,
-                                reinterpret_cast<uint64_t*>(pixels + size_t(pitch) * y), ticks::kWidth);
-            });
+            draw(tick->picture.data());
             ++picturesShown_;
-        } else if (!tick && !lastDrawn_ && GetTickCount64() >= nextSpinner_) {
-            nextSpinner_ = GetTickCount64() + kSpinnerMs;
-            draw([&](uint8_t* pixels, uint32_t pitch) { drawSpinner(pixels, pitch); });
+        } else if (!tick && !lastDrawn_ && now >= nextSpinner_) {
+            nextSpinner_ = now + kSpinnerMs;
+            drawSpinner();
         }
     }
 
@@ -455,7 +459,7 @@ private:
     int movieOnTv() {
         const int theirs = isRemotesTv() ? remote::theRemote.movie() : voice::kNoMovie;
         if (theirs == voice::kNoMovie) return carrier_.movieFor(tv_.entity);
-        carrier_.close();
+        carrier_.giveWay();
         return theirs;
     }
 
@@ -464,11 +468,18 @@ private:
         return float(brightness_) * (isRemotesTv() ? kOffNeeds : 1);
     }
 
-    template <typename Fill>
-    void draw(Fill fill) {
+    void draw(const uint8_t* picture) {
         const auto began = std::chrono::steady_clock::now();
         useLight(light());
-        if (picture_.drawNext(fill)) screen_.show(picture_.shown());
+        const bool isDrawn = picture_.drawNext([&, isPlain = screen_.isPlain()](uint8_t* pixels, uint32_t pitch) {
+            constexpr size_t kRow = size_t(ticks::kWidth) * 4;
+            std::array<uint8_t, kRow> squeezed;
+            for (uint32_t y = 0; y < ticks::kHeight; ++y) {
+                if (isPlain) band::row(picture, ticks::kWidth, ticks::kHeight, y, squeezed.data());
+                glow_.light(isPlain ? squeezed.data() : picture + kRow * y, reinterpret_cast<uint64_t*>(pixels + size_t(pitch) * y), ticks::kWidth);
+            }
+        });
+        if (isDrawn) screen_.show(picture_.shown());
         msDrawing_ += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
     }
 
@@ -503,20 +514,14 @@ private:
         if (light != light_) glow_ = Glow(light_ = light);
     }
 
-    void drawSpinner(uint8_t* pixels, uint32_t pitch) const {
-        constexpr uint32_t kLeft = (ticks::kWidth - spinner::kSize) / 2, kTop = (ticks::kHeight - spinner::kSize) / 2;
+    void drawSpinner() {
+        constexpr int kLeft = (ticks::kWidth - spinner::kSize) / 2, kTop = (ticks::kHeight - spinner::kSize) / 2;
         const spinner::Arc arc = spinner::arcAt(GetTickCount64());
-        const uint64_t black = glow_.pixel(0, 0, 0);
-        std::array<uint64_t, ticks::kWidth> row;
-        for (uint32_t y = 0; y < ticks::kHeight; ++y) {
-            row.fill(black);
-            if (y >= kTop && y < kTop + spinner::kSize)
-                for (int x = 0; x < spinner::kSize; ++x) {
-                    const uint8_t grey = spinner::shade(arc, x, int(y - kTop));
-                    row[kLeft + x] = glow_.pixel(grey, grey, grey);
-                }
-            memcpy(pixels + size_t(pitch) * y, row.data(), sizeof row);
-        }
+        spinnersPicture_.resize(size_t(ticks::kWidth) * ticks::kHeight * 4);
+        for (int y = 0; y < spinner::kSize; ++y)
+            for (int x = 0; x < spinner::kSize; ++x)
+                memset(&spinnersPicture_[(size_t(ticks::kWidth) * (kTop + y) + kLeft + x) * 4], spinner::shade(arc, x, y), 4);
+        draw(spinnersPicture_.data());
     }
 
     const int key_;
@@ -546,8 +551,9 @@ private:
     int owner_ = 0;
     uint32_t generation_ = 0, picturesShown_ = 0;
     double msDrawing_ = 0;
+    std::vector<uint8_t> spinnersPicture_;  // RGBA
     const ticks::Tick* lastDrawn_ = nullptr;
-    uint64_t nextSpinner_ = 0, nextSearch_ = 0, lostAt_ = 0, closedAt_ = 0, closingSince_ = 0, endsAt_ = 0, tellsApp_ = 0, asksCode_ = 0;
+    uint64_t nextSpinner_ = 0, nextSearch_ = 0, lostAt_ = 0, closedAt_ = 0, closingSince_ = 0, endsAt_ = 0, tellsApp_ = 0, asksCode_ = 0, litAt_ = 0;
 };
 
 static std::unique_ptr<Television> television;

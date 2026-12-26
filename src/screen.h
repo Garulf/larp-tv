@@ -139,7 +139,15 @@ public:
                game::distance(now.position, tv_.position) < 0.5f && game::shaderGroupOf(tv_.entity) == group_;
     }
 
-    bool isLit() const { return MovieSwap::playsMovie(tv_.entity); }
+    bool isLit() const { return !isPlain() && MovieSwap::playsMovie(tv_.entity); }
+
+    // True for a TV without the part that lights up. The game's own TVs have it, the ones that a plugin creates don't.
+    bool isPlain() const {
+        uint32_t id = 0, parts = 0;
+        if (tv_.model != game::kSafehouseTv || !game::read(tv_.entity + 0x9C, id)) return false;
+        const uintptr_t lights = reinterpret_cast<uintptr_t (*)(uint32_t)>(game::at(0x5162130))(id);
+        return !lights || !game::read(lights + 0x3C, parts) || !parts;
+    }
 
     void show(Shown shown) const {
         for (const Saved& s : saved_) set(s.slot, shown.view, 0);

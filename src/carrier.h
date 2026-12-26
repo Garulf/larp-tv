@@ -1,4 +1,6 @@
-// A movie of our own for a TV that plays none: nobody sees it, and voice.h loops it and gives it its sound.
+// A movie of our own for a TV that plays none. The game then draws the TV as switched on, with light of its own and the whole
+// picture on the screen; the material of a dark screen shows only a part of a picture. Nobody sees the movie: screen.h puts our
+// picture in its place, and voice.h loops it and gives it its sound.
 // Opened, started and heard from the TV the way the game's TV script does it.
 #pragma once
 #include "voice.h"
@@ -20,7 +22,15 @@ public:
         return plays_ ? movie_ : voice::kNoMovie;
     }
 
+    bool isOnTv() const { return plays_; }
+
     void close() {
+        if (plays_) putOnTv(voice::kNoMovie);
+        giveWay();
+    }
+
+    // Closes the movie when the game has put one of its own on the TV.
+    void giveWay() {
         if (movie_ != voice::kNoMovie && voice::find(movie_)) {
             vh::invoke<void>(kHeardFromNothing, movie_);
             vh::invoke<void>(kRelease, movie_);
@@ -36,16 +46,37 @@ private:
     static constexpr uint32_t kName = 0x4A6036A8;  // one of the clips on the game's first channel
     static constexpr int kReady = 2;
     static constexpr uint32_t kHeardFrom = 0x15A0850, kScriptLock = 0xAAD44E0;  // what native 48A2E72C85A0662A calls, and its lock
+    static constexpr uint32_t kPutOnEntity = 0x13EB730;  // what VI_SET_BINK_MOVIE_ON_ENTITY calls: the entity, its screen, the movie
+    static constexpr uint32_t kSwitch = 0x20835D0;  // what native B89B3E498232E254 calls: the entity, on or off
     static constexpr int kLikeATv = 0x5D79562;
     static constexpr uint64_t kRetryMs = 1000;
+
+    struct ScriptLock {
+        ScriptLock() { use(voice::kEnterLock); }
+        ~ScriptLock() { use(voice::kLeaveLock); }
+        ScriptLock(const ScriptLock&) = delete;
+        ScriptLock& operator=(const ScriptLock&) = delete;
+
+    private:
+        static void use(uint32_t function) { reinterpret_cast<void (*)(uintptr_t)>(game::at(function))(game::at(kScriptLock)); }
+    };
+
+    void putOnTv(int movie) const {
+        game::Object tv;
+        if (!game::describe(entity_, tv)) return;
+        const ScriptLock lock;
+        reinterpret_cast<bool (*)(uintptr_t, int, int)>(game::at(kPutOnEntity))(entity_, 0, movie);
+        reinterpret_cast<void (*)(uintptr_t, bool)>(game::at(kSwitch))(entity_, movie != voice::kNoMovie);
+    }
 
     void start() {
         vh::invoke<void>(kOnTheHud, movie_, FALSE);
         vh::invoke<void>(kPlay, movie_);
-        const uintptr_t lock = game::at(kScriptLock);
-        reinterpret_cast<void (*)(uintptr_t)>(game::at(voice::kEnterLock))(lock);
-        reinterpret_cast<void (*)(int, uintptr_t, int)>(game::at(kHeardFrom))(movie_, entity_, kLikeATv);
-        reinterpret_cast<void (*)(uintptr_t)>(game::at(voice::kLeaveLock))(lock);
+        {
+            const ScriptLock lock;
+            reinterpret_cast<void (*)(int, uintptr_t, int)>(game::at(kHeardFrom))(movie_, entity_, kLikeATv);
+        }
+        putOnTv(movie_);
         vh::invoke<void>(kVolume, movie_, 1.0f);
         plays_ = true;
     }

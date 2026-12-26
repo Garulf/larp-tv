@@ -32,7 +32,7 @@ While a video is cast, the phone is its remote control:
 | Up and down | The volume. |
 | Back | Your channels again. The video plays on, also with the phone put away. "Casting controls", below the channels, brings the controls back, and so does opening the app again. |
 
-When the video ends or you stop it, the TV goes back to the channel it was on, or off if it was off. Changing channel with the TV's own remote ends the cast too.
+When the video ends or you stop it, the TV goes back to the channel it was on, or off if it was off. Changing channel with the TV's own remote ends the cast too. If the TV was off before the cast, its channel buttons stay among the YouTube and Plex channels.
 
 The bar at the bottom shows what is on the TV, or tells you that no TV is within 10 m.
 
@@ -68,7 +68,7 @@ Press **Page Up** in the game, or RB + d-pad left on a pad, to open the TV menu.
 | Delete or X on a channel | Take it off the list. |
 | Next video | Skip to the next upload, episode or film. |
 | Volume | Left and right. The game carries the sound through the rooms like that of its own channels. On a TV with a remote, the remote's volume comes on top. |
-| Brightness | 1 to 8. The game lights the screen like any surface, so turn it up for a dark room. A TV that is switched on shines by itself, and 3 looks like the game's own channels there. |
+| Brightness | 1 to 8. The game lights the screen like any surface, so turn it up for a dark room. The game's own TVs shine by themselves, and 3 looks like the game's own channels there. |
 | Place a TV where I'm looking | Puts a TV there. It is still there in your next session. |
 | Take this TV away | Only for a TV you placed. |
 
@@ -119,7 +119,7 @@ Plex converts what is in 4K or HDR, and what has subtitles switched on; ffmpeg r
 
 ## How it works
 
-The helper asks yt-dlp or your Plex server what a channel shows, has ffmpeg turn it into 1280x720 pictures at 30 a second with their sound, and sends both to the plugin over a connection that only this PC can reach. The plugin writes each picture into a texture the game made and points the TV's screen material at it. While the game plays one of its own movies on the TV, it draws that instead of the material, so the plugin lends it the YouTube picture in place of the movie's. The sound takes the place of that movie's sound, so distance, walls and the remote's volume work on it as on the game's channels. A TV that plays no movie gets one that nobody sees, only for its sound. The picture follows the sound that is being heard.
+The helper asks yt-dlp or your Plex server what a channel shows, has ffmpeg turn it into 1280x720 pictures at 30 a second with their sound, and sends both to the plugin over a connection that only this PC can reach. The plugin writes each picture into a texture the game made and points the TV's screen material at it. While the game plays one of its own movies on the TV, it draws that instead of the material, so the plugin lends it the YouTube picture in place of the movie's. The sound takes the place of that movie's sound, so distance, walls and the remote's volume work on it as on the game's channels. A TV that is off gets a movie that nobody sees. With it the game switches the TV on, light and all, and plays the sound from it. The TVs you place have no part that lights up, so they stay as dim as the room. The picture follows the sound that is being heard.
 
 For YouTube's app the helper is a "lounge screen", which is what YouTube calls a TV that a phone can control. YouTube passes on what the app says, the helper tells the plugin what to play, and the plugin reports how far it is. `helper/larp_tv/lounge.py` follows what [yt-cast-receiver](https://github.com/patrickkfkan/yt-cast-receiver) found out.
 

@@ -66,9 +66,13 @@ public:
         std::lock_guard lock(mutex_);
         return std::exchange(asked_, std::nullopt);
     }
-    bool wasTurnedOff() {
-        std::lock_guard lock(mutex_);
-        return std::exchange(turnedOff_, false);
+    // Where the TV is that was turned off since the last call.
+    std::optional<Vector3> turnedOff() {
+        std::unique_lock lock(mutex_);
+        const Entity tv = std::exchange(turnedOff_, Entity{});
+        lock.unlock();
+        if (!tv.valid() || !ENTITY::DOES_ENTITY_EXIST(tv)) return std::nullopt;
+        return ENTITY::GET_ENTITY_COORDS(tv, TRUE);
     }
 
     // The TV the game's script last put a picture on.
@@ -122,6 +126,10 @@ private:
         return title.find("megamundo") != std::string::npos ? dial::Builtin::Between : dial::Builtin::Last;
     }
 
+    dial::Builtin gamesChannel(int youtube) const {
+        return youtube != dial::kBuiltin && movie_ == kNoMovie ? dial::Builtin::None : builtinOf(theirTitle_);
+    }
+
     int shownIndex() const {
         const auto found = std::find_if(channels_.begin(), channels_.end(), [&](const auto& channel) { return channel.url == shown_; });
         return shown_.empty() || found == channels_.end() ? dial::kBuiltin : int(found - channels_.begin());
@@ -153,7 +161,7 @@ private:
         std::lock_guard lock(mutex_);
         if (std::find(options_.begin(), options_.end(), handle) == options_.end()) return true;
         const int index = shownIndex();
-        const dial::Step step = dial::turn(way, builtinOf(theirTitle_), index, int(channels_.size()));
+        const dial::Step step = dial::turn(way, gamesChannel(index), index, int(channels_.size()));
         if (step.youtube != index) asked_ = shown_ = step.youtube == dial::kBuiltin ? "" : channels_[step.youtube].url;
         return step.gameMoves;
     }
@@ -185,7 +193,7 @@ private:
             Entity tv;
             tv.a = context->args[0], tv.b = context->args[1];
             const int movie = int(context->args[3]);
-            if (movie == kNoMovie && tv == only_.tv_ && only_.movie_ != kNoMovie) only_.turnedOff_ = true;
+            if (movie == kNoMovie) only_.turnedOff_ = tv;
             if (movie != kNoMovie || tv == only_.tv_) only_.movie_ = movie;
             if (movie != kNoMovie) only_.tv_ = tv;
         }
@@ -212,12 +220,12 @@ private:
     static inline void (*theirRelease_)(NativeContext*);
 
     mutable std::mutex mutex_;
-    bool installed_ = false, turnedOff_ = false;
+    bool installed_ = false;
     std::vector<ticks::Channel> channels_;
     std::vector<int> options_;  // the game's prompts for the TV, the newest last
     std::string shown_, theirTitle_ = "TV", lastTitle_;
     std::optional<std::string> asked_;
-    Entity tv_;
+    Entity tv_, turnedOff_;
     int movie_ = kNoMovie;
 };
 

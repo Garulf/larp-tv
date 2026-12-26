@@ -35,6 +35,12 @@ int main() {
     CHECK(Tv{3}.presses("<<<><<") == "210" "10c");
     CHECK(Tv{0}.presses(">>>><<") == "bcabac");
 
+    // On a TV that the game has off there is nothing to see but the YouTube channels.
+    CHECK((turn(1, Builtin::None, 2, 3) == Step{0, false}));
+    CHECK((turn(1, Builtin::None, 0, 3) == Step{1, false}));
+    CHECK((turn(-1, Builtin::None, 0, 3) == Step{2, false}));
+    CHECK((turn(1, Builtin::None, 0, 1) == Step{0, false}));
+
     // From anywhere, turning back undoes a turn, and a full round of either way shows every channel once.
     for (int count = 0; count < 5; ++count)
         for (int start = 0; start < 3 + count; ++start)

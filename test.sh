@@ -15,5 +15,6 @@ small spinner & fourth=$!
 small icon & seventh=$!
 small phone_pages & eighth=$!
 small cast & ninth=$!
+small band & tenth=$!
 small dial
-wait $first && wait $second && wait $third && wait $fourth && wait $fifth && wait $sixth && wait $seventh && wait $eighth && wait $ninth
+wait $first && wait $second && wait $third && wait $fourth && wait $fifth && wait $sixth && wait $seventh && wait $eighth && wait $ninth && wait $tenth
