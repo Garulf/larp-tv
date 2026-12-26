@@ -142,14 +142,6 @@ bool receive(Queue& queue, Read read, Text text) {
     return true;
 }
 
-inline float loudness(float distance, float range) {
-    if (!(distance < range) || range <= 0) return 0;
-    constexpr float close = 1.5f;
-    if (distance <= close) return 1;
-    const float left = 1 - (distance - close) / (range - close);
-    return left * left;
-}
-
 struct Channel {
     std::string url, name;
 };

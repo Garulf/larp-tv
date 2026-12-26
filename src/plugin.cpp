@@ -1,4 +1,5 @@
 // YouTube channels on the game's TVs. The helper (helper/larp_tv) fetches them; this shows and plays what it sends.
+#include "carrier.h"
 #include "glow.h"
 #include "link.h"
 #include <xinput.h>
@@ -8,8 +9,8 @@
 #include "placed.h"
 #include "remote.h"
 #include "screen.h"
-#include "speaker.h"
 #include "spinner.h"
+#include "voice.h"
 
 static HMODULE module_;
 static std::vector<Key> pressed;  // since the last frame; the handler and the script share a thread
@@ -34,16 +35,14 @@ public:
           padOpens_(configGetBool("", "pad", TRUE)),
           volume_(std::clamp(configGetInt("", "volume", 70), 0, 100)),
           brightness_(std::clamp(configGetInt("", "brightness", 3), Glow::kLeast, Glow::kMost)),
-          range_(std::clamp(configGetFloat("", "range", 25.0f), 2.0f, 200.0f)),
-          link_(queue_, uint16_t(configGetInt("", "port", 47610))),
-          speaker_(queue_) {
+          link_(queue_, uint16_t(configGetInt("", "port", 47610))) {
         placed_.load();
         if (!MovieSwap::install(module_) || !remote::theRemote.install(module_)) game::log("the game's own remote won't have YouTube");
+        if (!voice::Voice::install(module_)) game::log("no sound: the game's movies are not as expected");
         inputClaim(module_, "larp-tv", &key_, 1, "TV menu");
     }
 
     void frame() {
-        speaker_.gameIsRunning();
 #ifdef TV_KEYLOG
         if (GetTickCount64() < keyLogUntil_)
             for (int code = 8; code < 255; ++code)
@@ -91,7 +90,7 @@ public:
 
     bool watching() const { return !url_.empty(); }
     const Link& link() const { return link_; }
-    const Speaker& speaker() const { return speaker_; }
+    uint32_t gaps() const { return feed_.gaps(); }
     const game::Object& tv() const { return tv_; }
     size_t menuRow() const { return menu_.selected(); }
     uint32_t picturesShown() const { return picturesShown_; }
@@ -231,8 +230,8 @@ private:
     void tuneHere(const std::string& url) {
         if (!watching()) {
             if (!picture_.isMade() && !picture_.create()) return link_.setStatus("The game made no picture for the TV");
-            if (!takeScreen()) {
-                dropScreen();
+            if (!screen_.attach(tv_)) {
+                screen_.detach();
                 return link_.setStatus("This TV can't be used");
             }
         }
@@ -243,30 +242,23 @@ private:
         game::log("tuned to %s", url.c_str());
     }
 
-    bool takeScreen() {
-        if (isRemotesTv()) remote::theRemote.silence();
-        return screen_.attach(tv_);
-    }
-    void dropScreen() {
-        screen_.detach();
-        remote::theRemote.giveSoundBack();
-    }
 
     void turnOff() {
-        dropScreen();
+        screen_.detach();
         url_.clear();
         queue_.retune(++generation_);
         link_.say("stop " + std::to_string(generation_));
         link_.setStatus("");
-        speaker_.setVolume(0);
+        voice::Voice::carry(nullptr, voice::kNoMovie);
+        carrier_.close();
     }
 
     void watch() {
-        const float set = volume_ / 100.0f * (isRemotesTv() ? remote::theRemote.loudness() : 1);
-        speaker_.setVolume(set * ticks::loudness(game::distance(world::cameraAt(), tv_.position), range_));
         if (!link_.connected() || game::distance(world::player(), tv_.position) > kForget) return turnOff();
         if (!screen_.alive() && !findAgain()) return;
-        ticks::TickPtr tick = speaker_.heard();
+        voice::Voice::setVolume(volume_ / 100.0f);
+        voice::Voice::carry(&feed_, movieOnTv());
+        ticks::TickPtr tick = voice::Voice::heard();
         if (tick && tick->generation != generation_) tick = nullptr;  // still the channel before
         if (tick && tick.get() != lastDrawn_) {
             lastDrawn_ = tick.get();
@@ -280,6 +272,14 @@ private:
             nextSpinner_ = GetTickCount64() + kSpinnerMs;
             draw([&](uint8_t* pixels, uint32_t pitch) { drawSpinner(pixels, pitch); });
         }
+    }
+
+    // The movie whose sound is ours: the one the game shows on the TV, else one of our own.
+    int movieOnTv() {
+        const int theirs = isRemotesTv() ? remote::theRemote.movie() : voice::kNoMovie;
+        if (theirs == voice::kNoMovie) return carrier_.movieFor(tv_.entity);
+        carrier_.close();
+        return theirs;
     }
 
     float light() const {
@@ -300,19 +300,19 @@ private:
         const uint64_t now = GetTickCount64();
         if (!lostAt_) {
             lostAt_ = now;
-            dropScreen();
+            screen_.detach();
         }
         if (now >= nextSearch_) {
             nextSearch_ = now + 500;
             game::Object found;
             if (world::nearestTv(tv_.position, kSameTv, found)) {
                 tv_ = found;
-                if (takeScreen()) {
+                if (screen_.attach(tv_)) {
                     lostAt_ = 0;
                     return true;
                 }
             }
-            dropScreen();
+            screen_.detach();
         }
         if (now - lostAt_ > kLostMs) {
             lostAt_ = 0;
@@ -345,10 +345,10 @@ private:
     const int key_;
     const bool padOpens_;
     int volume_, brightness_;
-    const float range_;
-    ticks::Queue queue_{14};
+    ticks::Queue queue_{22};  // 0.73 s: up to 0.38 s of sound waits in the game
+    ticks::Feed feed_{queue_};
+    Carrier carrier_;
     Link link_;
-    Speaker speaker_;
     PlacedTvs placed_;
     Picture picture_;
     Screen screen_;

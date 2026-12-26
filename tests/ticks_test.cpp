@@ -105,12 +105,6 @@ static void aTickMayOutliveTheQueue() {
     shown->picture[0] = 1;
 }
 
-static void soundFadesWithDistance() {
-    CHECK(loudness(1, 20) == 1);
-    CHECK(loudness(5, 20) > loudness(10, 20) && loudness(10, 20) > 0);
-    CHECK(loudness(20, 20) == 0 && loudness(50, 20) == 0 && loudness(0.0f / 0.0f, 20) == 0);
-}
-
 static void channelsAreRead() {
     const auto channels = parseChannels("u1\tOne\nbroken\nu2\tTwo words");
     CHECK(channels.size() == 2 && channels[0].url == "u1" && channels[1].name == "Two words");
@@ -134,8 +128,7 @@ int main() {
     aFullQueueWaitsUntilATickIsLetGo();
     flippingOrClosingWakesTheReader();
     aTickMayOutliveTheQueue();
-    soundFadesWithDistance();
     channelsAreRead();
     picturesGlow();
-    std::puts("ticks: 8 tests passed");
+    std::puts("ticks: 7 tests passed");
 }

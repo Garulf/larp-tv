@@ -38,7 +38,7 @@ Press **Page Up** in the game, or RB + d-pad left on a pad, to open the TV menu.
 | Add a YouTube channel | Type a `@handle`, or paste the link of a channel, playlist or video, and press Enter. |
 | Delete or X on a channel | Take it off the list. |
 | Next video | Skip to the next upload. |
-| Volume | Left and right. The sound also fades as you walk away. On a TV with a remote, the remote's volume comes on top. |
+| Volume | Left and right. The game carries the sound through the rooms like that of its own channels. On a TV with a remote, the remote's volume comes on top. |
 | Brightness | 1 to 8. The game lights the screen like any surface, so turn it up for a dark room. A TV that is switched on shines by itself, and 3 looks like the game's own channels there. |
 | Place a TV where I'm looking | Puts a TV there. It is still there in your next session. |
 | Take this TV away | Only for a TV you placed. |
@@ -68,14 +68,13 @@ NASA = @NASA
 | `pad` | `1` | `0` turns RB + d-pad left off. |
 | `volume` | `70` | 0 to 100. The menu changes it too. |
 | `brightness` | `3` | 1 to 8. The menu changes it too. |
-| `range` | `25` | Metres at which the sound is gone. |
 | `port` | `47610` | Where the helper listens. The service needs `--port` with the same number. |
 {% endblock %}
 
 {% block extra %}
 ## How it works
 
-The helper asks yt-dlp what a channel shows, has ffmpeg turn it into 1280x720 pictures at 30 a second with their sound, and sends both to the plugin over a connection that only this PC can reach. The plugin writes each picture into a texture the game made and points the TV's screen material at it. While the game plays one of its own movies on the TV, it draws that instead of the material, so the plugin lends it the YouTube picture in place of the movie's. The picture follows the sound that is being heard.
+The helper asks yt-dlp what a channel shows, has ffmpeg turn it into 1280x720 pictures at 30 a second with their sound, and sends both to the plugin over a connection that only this PC can reach. The plugin writes each picture into a texture the game made and points the TV's screen material at it. While the game plays one of its own movies on the TV, it draws that instead of the material, so the plugin lends it the YouTube picture in place of the movie's. The sound takes the place of that movie's sound, so distance, walls and the remote's volume work on it as on the game's channels. A TV that plays no movie gets one that nobody sees, only for its sound. The picture follows the sound that is being heard.
 
 The game's script for the TV never learns about YouTube. It stays on the channel it was on, in silence, and doesn't get the button presses that move among YouTube channels.
 

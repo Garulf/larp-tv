@@ -1,12 +1,11 @@
 // The game's own TV remote. Its channel buttons go on from the game's channels to the YouTube ones and back, the game's
 // prompt names the YouTube channel that shows, and turning the TV off turns YouTube off.
 //
-// The game's TV script never learns about YouTube: its movie goes on in silence with our picture in its place (screen.h),
-// and the presses that move among YouTube channels don't reach it.
+// The game's TV script never learns about YouTube: its movie goes on with our picture (screen.h) and sound (voice.h) in
+// place of its own, and the presses that move among YouTube channels don't reach it.
 #pragma once
 #include <algorithm>
 #include <cctype>
-#include <cmath>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -26,17 +25,10 @@ struct NativeContext {
 using Native = void (*)(NativeContext*);
 
 constexpr uint32_t kTvScript = 0x5B5EEFFE, kChannelsOption = 0xBA161076, kTitleKind = 0x14253E66;
-constexpr uint64_t kSetTitle = 0x1932244C80CF42D2ull, kPictureOnEntity = 0xB385BE27CFC70B7Aull,
-                   kMovieVolume = 0x1EB7555E83290BD6ull, kOptionExists = 0xBF3072E0CFFAE89Eull;
+constexpr uint64_t kSetTitle = 0x1932244C80CF42D2ull, kOptionExists = 0xBF3072E0CFFAE89Eull;
 constexpr uint32_t kScriptName = 0x445E0B0, kControlValue = 0x4517060;
 constexpr size_t kOptionId = 0x24, kOptionHandle = 0x248, kOptionCallbacks = 0x864;
 constexpr int kNoMovie = -1;
-// The game's movies: the ids of the ones scripts opened, and the function that finds one. A movie lists the things it is
-// heard from, each with the level the remote set, in decibels.
-constexpr uint32_t kMovieIds = 0xAB42E40, kFindMovie = 0x51B60;
-constexpr size_t kSounds = 0x10, kSoundBytes = 0x14, kMostSounds = 32, kSoundLevel = 0x10;
-constexpr uint32_t kNoSound = 0xFFFFFFFF;
-
 class Remote {
 public:
     // False when the game's code is not as expected. The TV menu works without the remote.
@@ -45,8 +37,7 @@ public:
                      hook(module, 0x2055010, {0x48, 0x83, 0xec, 0x28, 0x48, 0x8b, 0x05, 0x5d}, onTextOf, theirTextOf_) &&
                      hook(module, 0x45071F0, {0x56, 0x48, 0x83, 0xec, 0x30, 0x83, 0x79, 0x10}, onSetTitle, theirSetTitle_) &&
                      hook(module, 0x3C17E40, {0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x30, 0x83}, onPicture, theirPicture_) &&
-                     hook(module, 0x3C10830, {0x56, 0x57, 0x48, 0x83, 0xec, 0x28, 0x83, 0x79}, onRelease, theirRelease_) &&
-                     hook(module, 0x3C128E0, {0x56, 0x57, 0x48, 0x83, 0xec, 0x28, 0x83, 0x79}, onVolume, theirVolume_);
+                     hook(module, 0x3C10830, {0x56, 0x57, 0x48, 0x83, 0xec, 0x28, 0x83, 0x79}, onRelease, theirRelease_);
         return installed_;
     }
 
@@ -90,38 +81,10 @@ public:
         return true;
     }
 
-    // How loud the remote has the TV, from 0 to 1.
-    float loudness() const {
-        std::unique_lock lock(mutex_);
-        const int movie = movie_;
-        lock.unlock();
-        uint32_t id = 0;
-        if (movie == kNoMovie || !game::read(game::at(kMovieIds) + 4 * movie, id)) return 1;
-        const uintptr_t found = reinterpret_cast<uintptr_t (*)(uint32_t)>(game::at(kFindMovie))(id);
-        for (size_t i = 0; found && i < kMostSounds; ++i) {
-            const uintptr_t sound = found + kSounds + kSoundBytes * i;
-            uint32_t from = kNoSound;
-            float level = 0;
-            if (game::read(sound, from) && from != kNoSound && game::read(sound + kSoundLevel, level))
-                return std::pow(10.0f, std::clamp(level, -100.0f, 0.0f) / 20);
-        }
-        return 1;
-    }
-
-    // Silences the game's movie on its TV.
-    void silence() {
-        std::unique_lock lock(mutex_);
-        silent_ = true;
-        const int movie = movie_;
-        lock.unlock();
-        if (movie != kNoMovie) call<void>(kMovieVolume, movie, 0.0f);
-    }
-    void giveSoundBack() {
-        std::unique_lock lock(mutex_);
-        const bool wasSilent = std::exchange(silent_, false);
-        const int movie = movie_;
-        lock.unlock();
-        if (wasSilent && movie != kNoMovie) call<void>(kMovieVolume, movie, 1.0f);
+    // The movie the game's script shows on that TV.
+    int movie() const {
+        std::lock_guard lock(mutex_);
+        return movie_;
     }
 
 private:
@@ -237,17 +200,6 @@ private:
         theirRelease_(context);
     }
 
-    static void onVolume(NativeContext* context) {
-        uint64_t silent[2] = {context->args[0], 0};
-        NativeContext changed{silent, context->ret, context->argc, context->retc};
-        bool isSilent = false;
-        if (isTvScript()) {
-            std::lock_guard lock(only_.mutex_);
-            isSilent = only_.silent_;
-        }
-        theirVolume_(isSilent ? &changed : context);
-    }
-
     static constexpr size_t kMostOptions = 8;
 
     static Remote& only_;
@@ -258,10 +210,9 @@ private:
     static inline void (*theirSetTitle_)(NativeContext*);
     static inline void (*theirPicture_)(NativeContext*);
     static inline void (*theirRelease_)(NativeContext*);
-    static inline void (*theirVolume_)(NativeContext*);
 
     mutable std::mutex mutex_;
-    bool installed_ = false, turnedOff_ = false, silent_ = false;
+    bool installed_ = false, turnedOff_ = false;
     std::vector<ticks::Channel> channels_;
     std::vector<int> options_;  // the game's prompts for the TV, the newest last
     std::string shown_, theirTitle_ = "TV", lastTitle_;
