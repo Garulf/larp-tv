@@ -43,7 +43,7 @@ public:
         rows_.push_back({Act::Add, "Add a YouTube channel", "", ""});
         if (!model.watching.empty()) {
             rows_.push_back({Act::Skip, "Next video", "", ""});
-            rows_.push_back({Act::Off, "Turn the TV off", "", ""});
+            rows_.push_back({Act::Off, "Stop playing", "", ""});
         }
         rows_.push_back({Act::Louder, "Volume", "< " + std::to_string(model.volume) + "% >", ""});
         rows_.push_back({Act::Brighter, "Brightness", "< " + std::to_string(model.brightness) + " >", ""});

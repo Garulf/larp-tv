@@ -101,7 +101,7 @@ public:
             for (const auto& channel : now.channels) rows_.push_back({Kind::Channel, channel.name, channel.url, 0, channel.url == now.watching});
             if (!now.watching.empty()) {
                 rows_.push_back({Kind::Skip, "Next video", "", 0, false});
-                rows_.push_back({Kind::Off, "Turn the TV off", "", 0, false});
+                rows_.push_back({Kind::Off, "Stop playing", "", 0, false});
             }
         }
         selected_ = rows_.empty() ? 0 : std::min(selected_, rows_.size() - 1);
