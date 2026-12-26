@@ -16,6 +16,7 @@ from .stream import Cancelled, Input, Item, LookupFailed, Stream
 
 ANSWER_SECONDS = 15
 WIDEST = 1920
+GOOD = 7  # out of 10
 HDR = {"smpte2084", "arib-std-b67"}
 VIDEO, AUDIO, SUBTITLES = 1, 2, 3  # Plex's stream types
 LEAN = {
@@ -46,6 +47,7 @@ class Shelf:
     name: str
     path: str
     query: tuple[tuple[str, str | int], ...] = ()
+    pick_good: bool = False
 
 
 class Plex:
@@ -69,7 +71,7 @@ class Plex:
         found = {
             entry["ratingKey"]: _item(entry)
             for shelf in self._chosen(kind, wish)
-            for entry in self._programmes(shelf.path, dict(shelf.query))
+            for entry in self._on_shelf(shelf)
             if entry.get("duration")
         }
         return list(found.values())
@@ -137,7 +139,12 @@ class Plex:
         for collection in self._ask(f"{base}/collections").get("Metadata", []):
             yield Shelf(collection["title"], f"/library/collections/{collection['ratingKey']}/children")
         for genre in self._ask(f"{base}/genre").get("Directory", []):
-            yield Shelf(genre["title"], f"{base}/all", (("type", library.programme), (library.genre_filter, genre["key"])))
+            query = (("type", library.programme), (library.genre_filter, genre["key"]))
+            yield Shelf(genre["title"], f"{base}/all", query, pick_good=library.type == "movie")
+
+    def _on_shelf(self, shelf: Shelf) -> list[dict]:
+        entries = list(self._programmes(shelf.path, dict(shelf.query)))
+        return (shelf.pick_good and list(filter(_is_good, entries))) or entries
 
     def _programmes(self, path: str, query: dict) -> Iterator[dict]:
         for entry in self._ask(path, {**query, **LEAN}).get("Metadata", []):
@@ -221,6 +228,11 @@ def _item(entry: dict) -> Item:
     elif year := entry.get("year"):
         title = title if re.search(r"\(\d{4}\)$", title) else f"{title} ({year})"
     return Item(f"/library/metadata/{entry['ratingKey']}", title, entry.get("duration", 0) / 1000)
+
+
+def _is_good(film: dict) -> bool:
+    """Critics and viewers both have to like it: either alone lets a lot of bad films through."""
+    return min(film.get("rating", 0), film.get("audienceRating", 0)) >= GOOD
 
 
 def _fits(part: dict) -> bool:

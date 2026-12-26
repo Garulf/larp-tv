@@ -92,7 +92,13 @@ def episode(key, show, number, title):
 RED = [episode("101", "Red Show", 1, "Rouge"), episode("102", "Red Show", 2, "Crimson")]
 BLUE = [episode("111", "Blue, Green & Co", 1, "Azure")]
 SHORT = [{**episode(key, "Short Show", n, "Lime"), "duration": 4000} for n, key in enumerate(("121", "122", "123"), 1)]
-FILMS = [programme("201", "Red Film", year=1999), programme("202", "Blue Film"), programme("203", "Green Film")]
+LIKED = {"rating": 8.1, "audienceRating": 7.0}
+FILMS = [programme("201", "Red Film", year=1999, **LIKED), programme("202", "Blue Film"), programme("203", "Green Film")]
+PANNED = [
+    programme("211", "Liked by Viewers Only", rating=1.7, audienceRating=9.0),
+    programme("212", "Liked by Critics Only", rating=9.0, audienceRating=6.9),
+    programme("213", "Rated by Viewers Only", audienceRating=9.0),
+]
 SHOWS = [
     {"ratingKey": "10", "title": "Red Show", "type": "show"},
     {"ratingKey": "11", "title": "Blue, Green & Co", "type": "show"},
@@ -111,8 +117,10 @@ def plex_answer(path, query):
         return {"Metadata": [{**found, "Media": [{"Part": [part]}]}]}
     if path == "/library/sections/2/all" and kind == "4":
         return {"Metadata": RED if query.get("show.genre") else [*RED, *BLUE]}
+    if path == "/library/sections/1/all" and query.get("genre") == "9":
+        return {"Metadata": FILMS[1:]}
     if path == "/library/sections/1/all":
-        return {"Metadata": FILMS[:1] if query.get("genre") == "7" else FILMS}
+        return {"Metadata": [FILMS[0], *PANNED] if query.get("genre") == "7" else FILMS}
     return {
         "/library/sections": {
             "Directory": [
@@ -122,7 +130,7 @@ def plex_answer(path, query):
             ]
         },
         "/library/sections/2/all": {"Metadata": SHOWS},
-        "/library/sections/1/genre": {"Directory": [{"key": "7", "title": "Comedy"}]},
+        "/library/sections/1/genre": {"Directory": [{"key": "7", "title": "Comedy"}, {"key": "9", "title": "Home Video"}]},
         "/library/sections/2/genre": {"Directory": [{"key": "8", "title": "Drama"}]},
         "/library/sections/1/collections": {"Metadata": [{"ratingKey": "50", "title": "Best of"}]},
         "/library/sections/2/collections": {"Metadata": [{"ratingKey": "51", "title": "Colours"}]},

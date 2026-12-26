@@ -32,7 +32,11 @@ def test_movies_come_from_a_library_a_genre_or_a_collection(plex, name):
     assert "Red Film (1999)" in titles(plex(), f"plex movies: {name}")
 
 
-def test_a_genre_leaves_the_other_films_out(plex):
+def test_a_genre_without_well_rated_films_plays_what_it_has(plex):
+    assert titles(plex(), "plex movies: Home Video") == ["Blue Film", "Green Film"]
+
+
+def test_a_genre_plays_only_films_that_critics_and_viewers_like(plex):
     assert titles(plex(), "plex movies: Comedy") == ["Red Film (1999)"]
 
 

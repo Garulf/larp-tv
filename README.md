@@ -63,7 +63,7 @@ address = http://192.168.1.10:32400
 token = <your token>
 ```
 
-`plex show:` plays episodes and `plex movies:` plays films, in random order. After it comes the name of a show, library, collection or genre, or several with commas between them. Without a name it plays everything. Capitals and punctuation don't matter.
+`plex show:` plays episodes and `plex movies:` plays films, in random order. After it comes the name of a show, library, collection or genre, or several with commas between them. Without a name it plays everything. A film genre plays only films that both critics and viewers rate 7 out of 10 or higher in Plex; if it has none, it plays them all. Capitals and punctuation don't matter.
 
 These channels are always on. The clock decides what plays, so if you tune in at 8:40 you land 40 minutes into the film that started at 8:00, and a restart of the game or the PC changes nothing. Skipping moves the channel on for the next few hours. New episodes or films in a channel change its order.
 
