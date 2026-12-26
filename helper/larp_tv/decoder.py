@@ -21,7 +21,9 @@ SILENCE = bytes(SOUND_BYTES)
 STALL_SECONDS = 20
 LATE_SOUND_SECONDS = 2
 PIPE_BYTES = 1 << 20
-EVEN_LOUDNESS = "dynaudnorm=f=100:g=9:p=0.5:m=8,"  # looks ahead for less than the pictures that can wait
+# In stereo first: what ffmpeg folds down after the filter becomes quiet again. The filter looks ahead for less than the
+# pictures that can wait.
+EVEN_LOUDNESS = "aformat=channel_layouts=stereo,dynaudnorm=f=100:g=9:p=0.9:m=30:r=0.16,alimiter=limit=0.8:level=0,"
 PROTOCOLS = "pipe,http,https,tcp,tls,crypto"
 
 FILTER = (
