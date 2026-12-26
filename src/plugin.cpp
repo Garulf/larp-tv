@@ -6,6 +6,7 @@
 #include <utility>
 #include "keyboard.h"
 #include "menu.h"
+#include "phone.h"
 #include "placed.h"
 #include "remote.h"
 #include "screen.h"
@@ -40,6 +41,7 @@ public:
         if (!MovieSwap::install(module_) || !remote::theRemote.install(module_)) game::log("the game's own remote won't have YouTube");
         if (!voice::Voice::install(module_)) game::log("no sound: the game's movies are not as expected");
         inputClaim(module_, "larp-tv", &key_, 1, "TV menu");
+        if (configGetBool("", "phone", TRUE) && !phone_.install(module_)) game::log("no app on the phone: ViceHook or the game differs");
     }
 
     void frame() {
@@ -56,6 +58,7 @@ public:
         if (closing_) closeOnceLetGo();
         if (!menu_.isOpen()) giveInputBack();
         obeyRemote();
+        usePhone();
         if (watching()) watch();
         if (menu_.isOpen()) {
             menu_.update(model());
@@ -70,6 +73,7 @@ public:
     void rest() {
         pressed.clear();
         keyboard_.take();
+        phone_.leave();
         if (!menu_.isOpen()) giveInputBack();
     }
 
@@ -84,6 +88,7 @@ public:
 
     // Puts the game back as it was, without waiting: ViceHook is about to unload the plugin.
     void leave() {
+        phone_.leave();
         if (watching()) turnOff();
         placed_.takeAll();
     }
@@ -97,6 +102,7 @@ public:
     double msPerPicture() const { return picturesShown_ ? msDrawing_ / picturesShown_ : 0; }
 
 private:
+    static constexpr const char* kNoTv = "No TV near you. Go closer to one.";
     static constexpr float kNear = 10, kForget = 60, kSameTv = 0.5f;
     static constexpr float kLitDims = 3;  // a TV that plays a movie shines by itself: brightness 3 looks like the game's channels
     static constexpr float kOffNeeds = 3;  // the same TV switched off gives no light, in rooms that are mostly dim
@@ -218,6 +224,50 @@ private:
         return remote::theRemote.whereIsTv(at) && game::distance(at, tv_.position) < kSameTv;
     }
 
+    void usePhone() {
+        for (auto& listing : link_.takeListings()) phone_.receive(std::move(listing));
+        for (auto& [video, preview] : link_.takePreviews()) phone_.receive(video, std::move(preview));
+        if (phone_.wasOpened()) {
+            link_.say("list");
+            phoneNotice_ = watching() || isTvNear() ? "" : kNoTv;
+        }
+        const phone::Choice choice = phone_.frame({{link_.channels(), url_, link_.status()}, phoneFoot()});
+        if (choice.act != phone::Act::None) phoneNotice_.clear();
+        switch (choice.act) {
+            case phone::Act::None: case phone::Act::Close: break;
+            case phone::Act::List: link_.say("videos " + choice.channel); break;
+            case phone::Act::Watch: case phone::Act::Play: tuneFromPhone(choice); break;
+            case phone::Act::Skip: link_.say("next " + std::to_string(generation_)); break;
+            case phone::Act::Off: turnOff(); break;
+        }
+        if (const std::string videos = phone_.wantedPreviews(); !videos.empty()) link_.say("pictures" + videos);
+    }
+    phone::Foot phoneFoot() const {
+        if (!link_.connected()) return {"TV", "The TV helper is not running"};
+        if (!phoneNotice_.empty()) return {"TV", phoneNotice_};
+        const std::string status = link_.status();
+        if (watching()) return {"NOW ON TV", status};
+        return {"TV", status.empty() ? "Choose something to watch" : status};
+    }
+    bool isTvNear() const {
+        game::Object tv;
+        return world::nearestTv(world::player(), kNear, tv);
+    }
+
+    // On the TV nearest to the player, also when another one is on.
+    void tuneFromPhone(const phone::Choice& choice) {
+        game::Object tv;
+        if (!link_.connected()) return;
+        if (!world::nearestTv(world::player(), kNear, tv)) {
+            phoneNotice_ = kNoTv;
+            return;
+        }
+        if (watching() && game::distance(tv.position, tv_.position) > kSameTv) turnOff();
+        if (!watching()) tv_ = tv;
+        tvNear_ = true;
+        tuneHere(choice.channel, choice.video);
+    }
+
     void tune(const std::string& url) {
         if (!link_.connected()) return;
         if (!watching()) {
@@ -227,7 +277,8 @@ private:
         tuneHere(url);
     }
 
-    void tuneHere(const std::string& url) {
+    // VIDEO is one of the channel's to begin with; without it the channel is where its clock says.
+    void tuneHere(const std::string& url, const std::string& video = "") {
         if (!watching()) {
             if (!picture_.isMade() && !picture_.create()) return link_.setStatus("The game made no picture for the TV");
             if (!screen_.attach(tv_)) {
@@ -238,10 +289,10 @@ private:
         url_ = url;
         lastDrawn_ = nullptr;
         queue_.retune(++generation_);
-        link_.say("tune " + std::to_string(generation_) + " " + url);
-        game::log("tuned to %s", url.c_str());
+        const std::string generation = std::to_string(generation_);
+        link_.say(video.empty() ? "tune " + generation + " " + url : "play " + generation + " " + video + " " + url);
+        game::log("tuned to %s %s", url.c_str(), video.c_str());
     }
-
 
     void turnOff() {
         screen_.detach();
@@ -350,9 +401,11 @@ private:
     Carrier carrier_;
     Link link_;
     PlacedTvs placed_;
-    Picture picture_;
+    Picture picture_{ticks::kWidth, ticks::kHeight, image::Float16};  // see glow.h
     Screen screen_;
     Menu menu_;
+    PhoneApp phone_;
+    std::string phoneNotice_;
     Keyboard keyboard_;
 #ifdef TV_KEYLOG
     uint64_t keyLogUntil_ = 0;

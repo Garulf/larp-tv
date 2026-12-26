@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Every test that runs without the game: the helper (tox), the order of the channels, the spinner, the sound feed, the ring buffers, and the tick queue under two sanitizers.
+# Every test that runs without the game: the helper (tox), the order of the channels, the spinner, the phone's icon and pages, the sound feed, the ring buffers, and the tick queue under two sanitizers.
 set -euo pipefail
 cd "$(dirname "$0")"
 out=$(mktemp -d)
@@ -12,5 +12,7 @@ small() { g++ -std=c++20 -O1 -Wall -Wextra -fsanitize=address,undefined -o "$out
 small feed & fifth=$!
 small ring & sixth=$!
 small spinner & fourth=$!
+small icon & seventh=$!
+small phone_pages & eighth=$!
 small dial
-wait $first && wait $second && wait $third && wait $fourth && wait $fifth && wait $sixth
+wait $first && wait $second && wait $third && wait $fourth && wait $fifth && wait $sixth && wait $seventh && wait $eighth

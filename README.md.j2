@@ -26,6 +26,12 @@ This copies `larp-tv.asi` into `mods` and starts the helper as the user service 
 
 Switch a TV on as usual and change channels. After the game's last channel come your own channels, then the game's first channel again. The prompt shows the name of the channel, the volume buttons work, and turning the TV off turns them off.
 
+### With the phone
+
+Open the phone and choose the red TV icon. It lists your channels. Choose one to see its 30 latest videos, or all the episodes or films of a Plex channel, and choose a video to put it on the TV nearest to you. "Watch the channel" gives you what the channel is showing now.
+
+When a video you chose ends, the channel goes on with the ones after it. The bar at the bottom shows what is on the TV, or tells you that no TV is within 10 m. Below the channels you can skip to the next video and turn the TV off. The usual back button goes back.
+
 ### With the TV menu
 
 The menu is where you add and remove channels. It also works on TVs without a remote, and on TVs you place yourself.
@@ -83,6 +89,7 @@ Plex converts what is in 4K or HDR, and what has subtitles switched on; ffmpeg r
 | --- | --- | --- |
 | `key` | `33` | The menu's key, as a [virtual-key code](https://learn.microsoft.com/en-us/windows/win32/inputdev/virtual-key-codes). |
 | `pad` | `1` | `0` turns RB + d-pad left off. |
+| `phone` | `1` | `0` leaves the app off the phone. |
 | `volume` | `70` | 0 to 100. The menu changes it too. |
 | `brightness` | `3` | 1 to 8. The menu changes it too. |
 | `port` | `47610` | Where the helper listens. The service needs `--port` with the same number. |
@@ -92,6 +99,8 @@ Plex converts what is in 4K or HDR, and what has subtitles switched on; ffmpeg r
 ## How it works
 
 The helper asks yt-dlp or your Plex server what a channel shows, has ffmpeg turn it into 1280x720 pictures at 30 a second with their sound, and sends both to the plugin over a connection that only this PC can reach. The plugin writes each picture into a texture the game made and points the TV's screen material at it. While the game plays one of its own movies on the TV, it draws that instead of the material, so the plugin lends it the YouTube picture in place of the movie's. The sound takes the place of that movie's sound, so distance, walls and the remote's volume work on it as on the game's channels. A TV that plays no movie gets one that nobody sees, only for its sound. The picture follows the sound that is being heard.
+
+The phone's screen is lent to it in the same way as a movie to a TV, so the app is a picture that the plugin draws and lends the phone. The game's own phone stays open underneath and gets no presses while the app is open. The icon takes the place of a grey stock icon of the game's.
 
 The game's script for the TV never learns about YouTube. It stays on the channel it was on, in silence, and doesn't get the button presses that move among YouTube channels.
 

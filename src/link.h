@@ -6,6 +6,8 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
+#include "phone_look.h"
 #include "ticks.h"
 
 class Link {
@@ -38,6 +40,14 @@ public:
     std::string status() const {
         std::lock_guard lock(mutex_);
         return status_;
+    }
+    std::vector<phone::Listing> takeListings() {
+        std::lock_guard lock(mutex_);
+        return std::exchange(listings_, {});
+    }
+    std::vector<std::pair<std::string, phone::Preview>> takePreviews() {
+        std::lock_guard lock(mutex_);
+        return std::exchange(previews_, {});
     }
     void setStatus(const std::string& text) {
         std::lock_guard lock(mutex_);
@@ -108,7 +118,18 @@ private:
                 std::lock_guard lock(mutex_);
                 if (kind == 'L') channels_ = ticks::parseChannels(text);
                 if (kind == 'S' && current) status_ = std::move(text);
+                if (kind == 'V') listings_.push_back(phone::parseListing(text));
+                if (kind == 'P') previews_.push_back(previewOf(text));
             });
+    }
+
+    static std::pair<std::string, phone::Preview> previewOf(const std::string& text) {
+        const size_t end = std::min(text.find('\n'), text.size());
+        phone::Preview pixels(size_t(phone::kPreviewWidth) * phone::kPreviewHeight);
+        const size_t bytes = pixels.size() * sizeof pixels[0];
+        if (text.size() != end + 1 + bytes) return {text.substr(0, end), {}};
+        memcpy(pixels.data(), text.data() + end + 1, bytes);
+        return {text.substr(0, end), std::move(pixels)};
     }
 
     ticks::Queue& queue_;
@@ -117,6 +138,8 @@ private:
     mutable std::mutex mutex_;
     SOCKET socket_ = INVALID_SOCKET;
     std::vector<ticks::Channel> channels_;
+    std::vector<phone::Listing> listings_;
+    std::vector<std::pair<std::string, phone::Preview>> previews_;
     std::string status_;
     std::atomic<bool> ending_{false}, connected_{false};
     std::thread thread_;
