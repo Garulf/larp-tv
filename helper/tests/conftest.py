@@ -2,6 +2,7 @@ import json
 import subprocess
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -90,10 +91,12 @@ def episode(key, show, number, title):
 
 RED = [episode("101", "Red Show", 1, "Rouge"), episode("102", "Red Show", 2, "Crimson")]
 BLUE = [episode("111", "Blue, Green and Co", 1, "Azure")]
+SHORT = [{**episode(key, "Short Show", n, "Lime"), "duration": 4000} for n, key in enumerate(("121", "122", "123"), 1)]
 FILMS = [programme("201", "Red Film", year=1999), programme("202", "Blue Film"), programme("203", "Green Film")]
 SHOWS = [
     {"ratingKey": "10", "title": "Red Show", "type": "show"},
     {"ratingKey": "11", "title": "Blue, Green and Co", "type": "show"},
+    {"ratingKey": "12", "title": "Short Show", "type": "show"},
 ]
 STREAMS = {"202": [{**SDR, "width": 3840, "colorTrc": "smpte2084"}, ENGLISH], "203": [SDR, SUBTITLES]}
 
@@ -104,7 +107,7 @@ def plex_answer(path, query):
     if path.startswith("/library/metadata/") and path.count("/") == 3:
         key = path.rsplit("/", 1)[1]
         part = {"key": f"/library/parts/{key}/file.mkv", "Stream": STREAMS.get(key, [SDR, FRENCH, ENGLISH])}
-        found = next(p for p in [*RED, *BLUE, *FILMS] if p["ratingKey"] == key)
+        found = next(p for p in [*RED, *BLUE, *SHORT, *FILMS] if p["ratingKey"] == key)
         return {"Metadata": [{**found, "Media": [{"Part": [part]}]}]}
     if path == "/library/sections/2/all" and kind == "4":
         return {"Metadata": RED if query.get("show.genre") else [*RED, *BLUE]}
@@ -127,6 +130,7 @@ def plex_answer(path, query):
         "/library/collections/51/children": {"Metadata": SHOWS[:1]},
         "/library/metadata/10/allLeaves": {"Metadata": RED},
         "/library/metadata/11/allLeaves": {"Metadata": BLUE},
+        "/library/metadata/12/allLeaves": {"Metadata": SHORT},
         "/video/:/transcode/universal/decision": {"generalDecisionCode": 1001},
         "/video/:/transcode/universal/stop": {},
     }[path]
@@ -137,12 +141,15 @@ def plex(tmp_path, clips):
     """A factory of Plex objects that ask a small server of our own. plex.asked is what it was asked for."""
     asked = []
     films = {"201": clips["red"], "101": clips["red"], "102": clips["blue"], "202": clips["green"], "203": clips["long"]}
+    films |= dict.fromkeys(("121", "122", "123"), clips["green"])
 
     class Server(BaseHTTPRequestHandler):
         def do_GET(self):
             asked.append(self.path)
             parts = urlsplit(self.path)
             query = {name: values[0] for name, values in parse_qs(parts.query).items()}
+            if parts.path.startswith("/library/metadata/"):
+                time.sleep(make.seconds_to_answer)
             if self.headers["X-Plex-Token"] != TOKEN:
                 return self.send_error(401)
             if parts.path.startswith("/library/parts/"):
@@ -178,6 +185,7 @@ def plex(tmp_path, clips):
         return Plex(settings)
 
     make.asked = asked
+    make.seconds_to_answer = 0
     yield make
     server.shutdown()
     server.server_close()

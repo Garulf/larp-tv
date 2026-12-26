@@ -19,7 +19,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 
 from .channels import BadAddress, Channel, ChannelFile, parse_source
-from .decoder import Decoder, Stalled
+from .decoder import FPS, Decoder, Stalled
 from .player import Showing
 from .plex import Plex
 from .schedule import PLANNED_SECONDS, Schedule, by_the_clock
@@ -32,6 +32,7 @@ HEADER = struct.Struct("<4sII")
 LIST, STATUS, TICK = b"L\0\0\0", b"S\0\0\0", b"T\0\0\0"
 MAX_LINE = 2048
 FAILURES = 3
+READY_SECONDS = 10  # how long before the end of a programme the next one is started
 
 log = logging.getLogger("larp-tv")
 
@@ -86,6 +87,7 @@ class Broadcast:
         self._youtube.cancel()
         self._plex.cancel()
         self._close_decoder()
+        threading.Thread(target=self._drop_ahead, daemon=True).start()
         self._lookups.shutdown(wait=False, cancel_futures=True)
 
     def skip(self) -> None:
@@ -118,12 +120,12 @@ class Broadcast:
     def _play_one(self) -> bool:
         source, schedule = self._channel.source, None
         if source.kind == "video":
-            return self._play(self._youtube.stream(source.url), 0)
+            return self._play(self._youtube.stream(source.url), None, 0)
         if source.kind == "channel":
             live = self._lookups.submit(self._youtube.live, source)
             schedule = self._schedule()
             if stream := live.result():
-                return self._play(stream, 0)
+                return self._play(stream, None, 0)
         else:
             schedule = self._schedule()
         if not schedule:
@@ -155,10 +157,10 @@ class Broadcast:
             item, offset = schedule.on_air(time.time())
             try:
                 offset = offset if offset > 5 else 0
-                played = self._play(self._looked_up(item.url, offset), offset, schedule)
+                played = self._play(*self._looked_up(item.url, offset), offset, schedule)
                 if not played and not self._skip and not self._stopped.is_set():
                     # YouTube turns an address down now and then. A new one mostly works.
-                    played = self._play(self._stream(item.url, offset), offset, schedule)
+                    played = self._play(self._stream(item.url, offset), None, offset, schedule)
             except LookupFailed as reason:
                 log.info("%s: %s", item.title, reason)
                 played = False
@@ -169,22 +171,48 @@ class Broadcast:
                 self._status("Next up: " + schedule.on_air(time.time())[0].title)
         return False
 
-    def _looked_up(self, url: str, offset: float) -> Stream:
-        ahead, self._ahead = self._ahead, None
+    def _looked_up(self, url: str, offset: float) -> tuple[Stream, Decoder | None]:
+        with self._lock:
+            ahead = self._ahead
+            if ahead and ahead[0] == url:
+                self._ahead = None
         if ahead and ahead[0] == url:
             return ahead[1].result()
-        return self._stream(url, offset)
+        self._drop_ahead()
+        return self._stream(url, offset), None
 
     def _look_ahead(self, schedule: Schedule) -> None:
         url = schedule.upcoming().url
-        self._ahead = (url, self._lookups.submit(self._youtube.stream, url))
+        self._ahead = (url, self._lookups.submit(self._get_ready, url))
 
-    def _play(self, stream: Stream, offset: float, schedule: Schedule | None = None) -> bool:
+    def _get_ready(self, url: str) -> tuple[Stream, Decoder | None]:
+        stream = self._stream(url, 0)
+        return stream, Decoder(stream) if self._on_plex else None
+
+    def _drop_ahead(self) -> None:
+        with self._lock:
+            ahead, self._ahead = self._ahead, None
+        if ahead:
+            ahead[1].add_done_callback(self._drop)
+
+    def _drop(self, ready: Future) -> None:
+        if ready.cancelled() or ready.exception():
+            return
+        stream, decoder = ready.result()
+        if decoder:
+            decoder.close()
+        self._finish(stream)
+
+    def _play(self, stream: Stream, ready: Decoder | None, offset: float, schedule: Schedule | None = None) -> bool:
         showing = Showing(plain(stream.title), plain(self._channel.name), stream.live, offset, stream.duration)
         try:
-            return self._show(stream, offset, None if self._on_plex else showing, schedule)
+            decoder = ready or Decoder(stream, offset, None if self._on_plex else showing)
+            return self._show(stream, decoder, offset, schedule)
         finally:
             self._finish(stream)
+
+    def _is_time_for_the_next(self, stream: Stream, position: float) -> bool:
+        return not self._on_plex or position > stream.duration - READY_SECONDS
 
     @staticmethod
     def _finish(stream: Stream) -> None:
@@ -193,8 +221,7 @@ class Broadcast:
         except LookupFailed as reason:
             log.info("%s: %s", stream.title, reason)
 
-    def _show(self, stream: Stream, offset: float, showing: Showing | None, schedule: Schedule | None) -> bool:
-        decoder = Decoder(stream, offset, showing)
+    def _show(self, stream: Stream, decoder: Decoder, offset: float, schedule: Schedule | None) -> bool:
         with self._lock:
             self._decoder = decoder
         if self._stopped.is_set():
@@ -205,8 +232,8 @@ class Broadcast:
             for sound, picture in decoder.ticks():
                 if not shown:
                     self._status(("LIVE: " if stream.live else "") + stream.title)
-                    if schedule and not self._on_plex:  # Plex answers at once
-                        self._look_ahead(schedule)
+                if schedule and not self._ahead and self._is_time_for_the_next(stream, offset + shown / FPS):
+                    self._look_ahead(schedule)
                 self._send(TICK, sound, picture)
                 shown += 1
         except Stalled as reason:

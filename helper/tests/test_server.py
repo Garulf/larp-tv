@@ -189,3 +189,20 @@ def test_adding_a_plex_channel(station):
     while not (said := viewer.hear(STATUS)).startswith(b"Could not add"):
         pass
     assert b'no movies called "Tragedy"' in said
+
+
+def test_the_next_programme_is_ready_when_one_ends(station, plex):
+    viewer = Viewer(station({}, "Short = plex show: Short Show\n"))
+    plex.seconds_to_answer = 1.5
+    viewer.say("tune 1 plex show: Short Show")
+    ended = None
+    while True:
+        kind, _, length = HEADER.unpack(viewer.stream.read(HEADER.size))
+        content = viewer.stream.read(length)
+        if kind == STATUS and content.startswith(b"Next up"):
+            ended = time.monotonic()
+        elif kind == TICK and ended:
+            break
+        elif kind == TICK:
+            time.sleep(1 / 30)
+    assert time.monotonic() - ended < 1
