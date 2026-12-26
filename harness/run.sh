@@ -19,6 +19,8 @@ rm -rf "$mods/ViceHook.log" "$test_dir/shots"; mkdir -p "$test_dir/shots"
 sink=$(pactl load-module module-null-sink sink_name=larp_tv_game rate=48000)
 trap 'systemctl --user stop larp-tv-test-record 2>/dev/null; systemctl --user stop larp-tv-test 2>/dev/null; systemctl --user stop larp-tv-test-helper 2>/dev/null; kill $recorder 2>/dev/null; pactl unload-module "$sink"' EXIT
 rm -f "$test_dir/channels.txt" "$test_dir/sound.wav" "$test_dir/video.mkv"
+[ ! -f "$test_dir/channel-list.txt" ] || cp "$test_dir/channel-list.txt" "$test_dir/channels.txt"
+ln -sfn "$HOME/.config/larp-tv/plex.txt" "$test_dir/plex.txt"
 systemd-run --user --quiet --collect --unit=larp-tv-test-helper --setenv=PATH="$PATH" --setenv=PYTHONUNBUFFERED=1 \
   --working-directory="$test_dir/helper" -p StandardOutput=append:"$test_dir/helper.log" -p StandardError=append:"$test_dir/helper.log" \
   python3 $([ -f "$test_dir/pattern.py" ] && echo "$test_dir/pattern.py" || echo "-m larp_tv") --port 47611 --channels "$test_dir/channels.txt"
