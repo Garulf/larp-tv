@@ -12,7 +12,8 @@ done
 cp "$test_dir/larp-tv.asi" "$test_dir/tree/$release/mods/larp-tv.asi"
 rm -f "$test_dir/tree/$release/mods/"{larp-tv.ini,stand.asi}  # nothing left from the last run
 [ ! -f "$test_dir/stand.asi" ] || cp "$test_dir/stand.asi" "$test_dir/tree/$release/mods/"
-[ ! -f "$test_dir/larp-tv.ini" ] || cp "$test_dir/larp-tv.ini" "$test_dir/tree/$release/mods/"
+# The helper the player installed keeps the usual port.
+{ echo "port = 47611"; [ ! -f "$test_dir/larp-tv.ini" ] || cat "$test_dir/larp-tv.ini"; } > "$test_dir/tree/$release/mods/larp-tv.ini"
 ln -sfn "$HOME/projects/larp-main/target/shader-replace" "$test_dir/tree/target/shader-replace"
 python3 -I - "$HOME/Games/larp/play.sh" "$test_dir/play.sh" <<'PY'
 import sys

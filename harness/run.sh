@@ -21,7 +21,7 @@ trap 'systemctl --user stop larp-tv-test-record 2>/dev/null; systemctl --user st
 rm -f "$test_dir/channels.txt" "$test_dir/sound.wav" "$test_dir/video.mkv"
 systemd-run --user --quiet --collect --unit=larp-tv-test-helper --setenv=PATH="$PATH" --setenv=PYTHONUNBUFFERED=1 \
   --working-directory="$test_dir/helper" -p StandardOutput=append:"$test_dir/helper.log" -p StandardError=append:"$test_dir/helper.log" \
-  python3 -m larp_tv --channels "$test_dir/channels.txt"
+  python3 $([ -f "$test_dir/pattern.py" ] && echo "$test_dir/pattern.py" || echo "-m larp_tv") --port 47611 --channels "$test_dir/channels.txt"
 parecord -d larp_tv_game.monitor --rate=48000 --channels=2 --file-format=wav "$test_dir/sound.wav" & recorder=$!
 say "starting"
 "$test_dir/play.sh"
@@ -86,15 +86,15 @@ film() {
   filming=1
   say "filming"
 }
-limit=420
-[ ! -f "$test_dir/live" ] || limit=1500
+limit=420 patience=120
+[ ! -f "$test_dir/live" ] || limit=3000 patience=1500  # the first start of a new larp build makes its shaders first
 sleep 15
 while systemctl --user is-active -q larp-tv-test; do
   film
   if follow_script; then say "stopped: script done"; break; fi
   [ -f "$test_dir/timed.txt" ] || take_pictures
   if grep -aq "\[tv\] RESULT" "$mods/ViceHook.log" 2>/dev/null; then sleep 4; say "stopped: test finished"; break; fi
-  if [ $(($(date +%s) - began)) -gt 120 ] && ! grep -aq "\[tv\] ready" "$mods/ViceHook.log" 2>/dev/null; then
+  if [ $(($(date +%s) - began)) -gt $patience ] && ! grep -aq "\[tv\] ready" "$mods/ViceHook.log" 2>/dev/null; then
     take_picture stuck.png; sleep 2; say "stopped: the plugin did not start"; break
   fi
   if systemctl --user is-active -q larp-game-session; then say "stopped: the user is playing"; break; fi

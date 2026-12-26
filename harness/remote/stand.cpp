@@ -31,6 +31,19 @@ static void standAt(const game::Object& tv) {
     vh::invoke<void>(0x19A22EB794602C16ull, 0.0f, -0.1f);  // camera behind the player
 }
 
+// BACK metres before the TV (less than 0: behind it), SIDE metres to its left as she sees it, TURN degrees away from it.
+static void standAround(const game::Object& tv, float back, float side, float up, float turn) {
+    const Ped me = PLAYER::PLAYER_PED_ID();
+    float forward[3] = {};
+    game::read(tv.entity + 0x50, forward);
+    ENTITY::FREEZE_ENTITY_POSITION(me, TRUE);
+    goTo(tv.position.x - forward[0] * back - forward[1] * side, tv.position.y - forward[1] * back + forward[0] * side, tv.position.z + 0.6f + up);
+    ENTITY::SET_ENTITY_HEADING(me, std::atan2(-forward[0], forward[1]) + turn * 0.01745329f);
+    scriptWait(1500);
+    vh::invoke<void>(0x19A22EB794602C16ull, 0.0f, -0.1f);
+    game::log("standing %.1f before the TV, %.1f to its side, turned %.0f", back, side, turn);
+}
+
 static void scriptMain() {
     if (!game::buildIsKnown()) return;
     for (int steady = 0; steady < 16; steady = world::isPlaying() ? steady + 1 : 0) scriptWait(500);
@@ -44,11 +57,18 @@ static void scriptMain() {
     }
     standAt(tv);
     game::log("standing before the TV %016llx", static_cast<unsigned long long>(tv.model));
-    const std::string again = besideMe("stand-again.txt");
+    const std::string again = besideMe("stand-again.txt"), there = besideMe("stand-there.txt");
     for (;; scriptWait(200))
         if (DeleteFileA(again.c_str()) && world::nearestTv(world::player(), 20.0f, tv)) {
             standAt(tv);
             game::log("standing again");
+        }
+        else if (FILE* spot = fopen(there.c_str(), "r")) {
+            float back = 0, side = 0, up = 0, turn = 0;
+            const bool read = fscanf(spot, "%f %f %f %f", &back, &side, &up, &turn) == 4;
+            fclose(spot);
+            DeleteFileA(there.c_str());
+            if (read) standAround(tv, back, side, up, turn);
         }
 }
 
