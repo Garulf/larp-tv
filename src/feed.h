@@ -107,4 +107,29 @@ private:
     std::atomic<uint32_t> gaps_{0};
 };
 
+// Plays a feed to nobody at its own speed, for a TV without sound. The sound gets kWait to begin first.
+class Quiet {
+public:
+    static constexpr uint64_t kWait = 1500, kLongest = 100;  // ms
+
+    void begin(uint64_t now) {
+        until_ = now + kWait;
+        plays_ = false;
+    }
+    bool plays() const { return plays_; }
+
+    void play(Feed& feed, uint64_t now) {
+        if (now <= until_) return;
+        const uint64_t late = std::min(now - until_, kLongest);
+        until_ = now;
+        plays_ = true;
+        std::array<int16_t, kSampleRate / 1000 * kLongest * 2> unheard;
+        feed.fill(unheard.data(), uint32_t(late * kSampleRate / 1000), kSampleRate, 2, 0);
+    }
+
+private:
+    uint64_t until_ = 0;
+    bool plays_ = false;
+};
+
 }  // namespace ticks

@@ -5,7 +5,7 @@
 // engine takes them. The blocks of the movie on the TV get our sound in place of the movie's. The picture follows what is
 // heard, so what still waits in the ring and in the engine is counted. The engine likes to have 0.8 s waiting; as many
 // pictures would have to wait too, so it gets less for our movie. It needs the full amount to begin with, so a movie that has
-// not begun to sound is only silenced.
+// not begun to sound is only silenced. On a TV that the game keeps mute nothing is ever heard, so there the clock takes over.
 #pragma once
 #include <atomic>
 #include <mutex>
@@ -111,6 +111,7 @@ public:
             bink_ = bink;
             sounds_ = false;
             places_ = {};
+            quiet_.begin(GetTickCount64());
             if (at_) looped_ = loop(1);  // or the sound would stop at the end of the game's clip
             if (at_) layOver(nullptr);
         }
@@ -118,15 +119,18 @@ public:
         const uint32_t generation = feed_->generation();
         const bool sounds = allPlacesSound();
         if (sounds && (!sounds_ || generation != generation_)) layOver(feed_);
+        if (sounds != sounds_) quiet_.begin(GetTickCount64());
         sounds_ = sounds;
         generation_ = generation;
+        if (!sounds_) quiet_.play(*feed_, GetTickCount64());
     }
     static void setVolume(float volume) { volume_ = volume; }
 
     // The tick to show now. It is heard when the picture has gone through the game's drawing, about one tick later.
     static ticks::TickPtr heard() {
         std::lock_guard lock(mutex_);
-        if (!sounds_ || find(movie_) != at_) return nullptr;
+        if (find(movie_) != at_) return nullptr;
+        if (!sounds_) return quiet_.plays() ? feed_->heard(0) : nullptr;
         uint32_t inEngine = 0, silence = 0;
         for (size_t i = 0; i < kEnginePlaces; ++i) inEngine = std::max(inEngine, waitingIn(engineRing(at_, i)));
         game::read(at_ + kSilenceOwed, silence);
@@ -221,6 +225,7 @@ private:
     static inline uint32_t generation_ = 0;
     static inline std::array<Place, kEnginePlaces> places_{};
     static inline bool sounds_ = false;
+    static inline ticks::Quiet quiet_;
     static inline uint8_t looped_ = 0;
     static inline std::atomic<float> volume_{0};
 };

@@ -104,13 +104,15 @@ private:
 
 class Screen {
 public:
-    bool attach(const game::Object& tv, size_t material = game::kScreenShader) {
+    // A TV that plays a movie needs no material: MovieSwap has its picture.
+    bool attach(const game::Object& tv) {
         tv_ = tv;
         group_ = game::shaderGroupOf(tv.entity);
         const auto shaders = group_ ? game::shadersOf(group_) : std::vector<uintptr_t>{};
         game::log("TV %llx: %zu materials", tv.model, shaders.size());
-        if (shaders.size() <= material) return false;
-        shader_ = shaders[material];
+        if (MovieSwap::playsMovie(tv.entity) && tv.model != game::kSafehouseTv && tv.model != game::kHotelTv) return group_;
+        if (shaders.size() <= game::kScreenShader) return false;
+        shader_ = shaders[game::kScreenShader];
         const uintptr_t data = shader_ ? game::pointerAt(shader_ + 0x10) : 0;
         if (!data) return false;
         for (uint32_t sampler : game::kScreenSamplers) {
@@ -136,6 +138,7 @@ public:
                game::distance(now.position, tv_.position) < 0.5f && game::shaderGroupOf(tv_.entity) == group_;
     }
 
+    bool isAttached() const { return group_; }
     bool isLit() const { return !isPlain() && MovieSwap::playsMovie(tv_.entity); }
 
     // True for a TV without the part that lights up. The game's own TVs have it, the ones that a plugin creates don't.

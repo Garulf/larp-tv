@@ -144,6 +144,22 @@ static void volumeGlides() {
     CHECK(take(feed, 10, kSampleRate, 2, 0.5f)[0] == 5000);
 }
 
+static void playsToNobody() {
+    Queue queue(40);
+    Feed feed(queue);
+    Quiet quiet;
+    send(queue, 1, 40);
+    quiet.begin(1000);
+    for (uint64_t now = 1000; now <= 1000 + Quiet::kWait; now += 10) quiet.play(feed, now);
+    CHECK(!quiet.plays() && !feed.heard(0));
+    for (uint64_t now = 1000 + Quiet::kWait; now <= 2000 + Quiet::kWait; now += 10) quiet.play(feed, now);
+    CHECK(quiet.plays() && numberOf(feed.heard(0)) == 30);
+    quiet.play(feed, 60000);  // after a pause it goes on, and doesn't catch up
+    CHECK(numberOf(feed.heard(0)) == 33);
+    quiet.begin(60000);
+    CHECK(!quiet.plays());
+}
+
 int main() {
     waitsUntilThereIsEnough();
     keepsTheSoundWhole();
@@ -152,5 +168,6 @@ int main() {
     remembersWhatItGave();
     suitsOtherFormats();
     volumeGlides();
+    playsToNobody();
     std::puts("feed: ok");
 }

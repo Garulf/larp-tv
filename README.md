@@ -28,6 +28,10 @@ While a video is cast, the first row of the app opens its controls: back 10 seco
 
 When the video ends or you stop it, the TV goes back to the channel it was on, or off if it was off.
 
+### On TVs that nobody asked you about
+
+Some TVs are on without you, such as the one at home when Jason or Lucia watches alone. Where the game would pick a channel at random, as in homes and hotel suites, half of the TVs get one of yours instead, Plex or YouTube. TVs that always show the same station keep it: the ones in bars, banks and the club's office, for example. The game's own channel shows until yours has loaded, when you are within 20 m. Only the nearest one streams, and it stops when you are 30 m away. Pick up the remote and it is yours to change. `wild` in the settings makes it more or fewer of them.
+
 ### With the YouTube app on your real phone
 
 The TV in the game is a TV to YouTube's own app too. To link your phone, once:
@@ -105,6 +109,7 @@ Plex converts what is in 4K or HDR, and what has subtitles switched on; ffmpeg r
 | `phone` | `1` | `0` leaves the app off the phone. |
 | `volume` | `70` | 0 to 100. The menu changes it too. |
 | `brightness` | `3` | 1 to 8. The menu changes it too. |
+| `wild` | `50` | How many percent of the TVs that are on without you get one of your channels. `0` leaves them alone. |
 | `port` | `47610` | Where the helper listens. The service needs `--port` with the same number. |
 
 ## How it works

@@ -5,6 +5,7 @@
 // place of its own, and the presses that move among our channels don't reach it.
 #pragma once
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <mutex>
 #include <optional>
@@ -24,11 +25,20 @@ struct NativeContext {
 };
 using Native = void (*)(NativeContext*);
 
-constexpr uint32_t kTvScript = 0x5B5EEFFE, kChannelsOption = 0xBA161076, kTitleKind = 0x14253E66;
+constexpr uint32_t kTvScript = 0x5B5EEFFE, kChannelsOption = 0xBA161076, kPowerOption = 0xE3F63A64, kTitleKind = 0x14253E66;
 constexpr uint64_t kSetTitle = 0x1932244C80CF42D2ull, kOptionExists = 0xBF3072E0CFFAE89Eull;
 constexpr uint32_t kScriptName = 0x445E0B0, kControlValue = 0x4517060;
 constexpr size_t kOptionId = 0x24, kOptionHandle = 0x248, kOptionCallbacks = 0x864;
 constexpr int kNoMovie = -1;
+
+// A TV that the game's script has on.
+struct Set {
+    uint64_t id;
+    Vector3 position;
+    int movie;       // that it shows, kNoMovie between two
+    bool isPlayers;  // switched on with the remote
+};
+
 class Remote {
 public:
     // False when the game's code is not as expected. The TV menu works without the remote.
@@ -41,11 +51,12 @@ public:
         return installed_;
     }
 
-    // Each frame: our channels, and the address of the one on the remote's TV ("" for none).
-    void update(std::vector<ticks::Channel> channels, const std::string& onTv) {
+    // Each frame: our channels, the address of the one on the remote's TV ("" for none), and the game's movie there.
+    void update(std::vector<ticks::Channel> channels, const std::string& onTv, int movie) {
         if (!installed_) return;
         std::unique_lock lock(mutex_);
         channels_ = std::move(channels);
+        movie_ = movie;
         if (!asked_) shown_ = onTv;
         const std::string title = ownTitle();
         if (title == lastTitle_) return;
@@ -66,32 +77,42 @@ public:
         std::lock_guard lock(mutex_);
         return std::exchange(asked_, std::nullopt);
     }
-    // Where the TV is that was turned off since the last call.
-    std::optional<Vector3> turnedOff() {
+    // Where the TVs are that were turned off since the last call.
+    std::vector<Vector3> turnedOff() {
         std::unique_lock lock(mutex_);
-        const Entity tv = std::exchange(turnedOff_, Entity{});
+        const std::vector<Entity> tvs = std::exchange(turnedOff_, {});
         lock.unlock();
-        if (!tv.valid() || !ENTITY::DOES_ENTITY_EXIST(tv)) return std::nullopt;
-        return ENTITY::GET_ENTITY_COORDS(tv, TRUE);
+        std::vector<Vector3> places;
+        for (const Entity& tv : tvs)
+            if (ENTITY::DOES_ENTITY_EXIST(tv)) places.push_back(ENTITY::GET_ENTITY_COORDS(tv, TRUE));
+        return places;
     }
 
-    // The TV the game's script last put a picture on.
-    bool whereIsTv(Vector3& at) const {
+    // The TVs that are on.
+    std::vector<Set> sets() {
         std::unique_lock lock(mutex_);
-        const Entity tv = tv_;
+        const std::vector<Lit> lit = lit_;
         lock.unlock();
-        if (!tv.valid() || !ENTITY::DOES_ENTITY_EXIST(tv)) return false;
-        at = ENTITY::GET_ENTITY_COORDS(tv, TRUE);
-        return true;
-    }
-
-    // The movie the game's script shows on that TV.
-    int movie() const {
-        std::lock_guard lock(mutex_);
-        return movie_;
+        std::vector<Set> all;
+        for (const Lit& one : lit) {
+            if (ENTITY::DOES_ENTITY_EXIST(one.tv)) all.push_back({one.tv.b, ENTITY::GET_ENTITY_COORDS(one.tv, TRUE), one.movie, one.isPlayers});
+            else forget(one.tv);
+        }
+        return all;
     }
 
 private:
+    struct Lit {
+        Entity tv;
+        int movie;
+        bool isPlayers;
+    };
+
+    void forget(const Entity& tv) {
+        std::lock_guard lock(mutex_);
+        std::erase_if(lit_, [&](const Lit& one) { return one.tv == tv; });
+    }
+
     template <typename F>
     static bool hook(HMODULE module, uint32_t rva, std::initializer_list<uint8_t> starts, F* mine, F*& theirs) {
         if (hookInstall(module, reinterpret_cast<void*>(game::at(rva)), reinterpret_cast<void*>(mine), reinterpret_cast<void**>(&theirs),
@@ -147,7 +168,9 @@ private:
     // The player used an option of a prompt. Runs on the game's threads, like everything below.
     static void onUsed(uint8_t* option) {
         const int handle = *reinterpret_cast<int*>(option + kOptionHandle);
-        if (*reinterpret_cast<uint32_t*>(option + kOptionId) != kChannelsOption || only_.takes(handle, wayOf(handle))) return theirUsed_(option);
+        const uint32_t id = *reinterpret_cast<uint32_t*>(option + kOptionId);
+        if (id == kPowerOption) poweredAt_ = GetTickCount64();
+        if (id != kChannelsOption || only_.takes(handle, wayOf(handle))) return theirUsed_(option);
         auto& callbacks = *reinterpret_cast<uint32_t*>(option + kOptionCallbacks);
         const uint32_t count = std::exchange(callbacks, 0);  // the script's function for it is not run
         theirUsed_(option);
@@ -192,23 +215,34 @@ private:
             std::lock_guard lock(only_.mutex_);
             Entity tv;
             tv.a = context->args[0], tv.b = context->args[1];
-            const int movie = int(context->args[3]);
-            if (movie == kNoMovie) only_.turnedOff_ = tv;
-            if (movie != kNoMovie || tv == only_.tv_) only_.movie_ = movie;
-            if (movie != kNoMovie) only_.tv_ = tv;
+            only_.putOn(tv, int(context->args[3]));
         }
         theirPicture_(context);
+    }
+
+    void putOn(const Entity& tv, int movie) {
+        const auto known = std::ranges::find(lit_, tv, &Lit::tv);
+        if (movie == kNoMovie) {
+            if (known != lit_.end()) lit_.erase(known);
+            if (turnedOff_.size() < kMostSets) turnedOff_.push_back(tv);
+        } else if (known != lit_.end()) {
+            known->movie = movie;
+        } else if (lit_.size() < kMostSets) {
+            lit_.push_back({tv, movie, GetTickCount64() < poweredAt_ + kPowerMs});
+        }
     }
 
     static void onRelease(NativeContext* context) {
         if (isTvScript()) {
             std::lock_guard lock(only_.mutex_);
-            if (int(context->args[0]) == only_.movie_) only_.movie_ = kNoMovie;
+            for (Lit& one : only_.lit_)
+                if (one.movie == int(context->args[0])) one.movie = kNoMovie;
         }
         theirRelease_(context);
     }
 
-    static constexpr size_t kMostOptions = 8;
+    static constexpr size_t kMostOptions = 8, kMostSets = 64;
+    static constexpr uint64_t kPowerMs = 3000;  // from the press to the picture
 
     static Remote& only_;
     static inline thread_local const char* text_ = nullptr;  // what the game gets for the next text it asks for
@@ -225,8 +259,10 @@ private:
     std::vector<int> options_;  // the game's prompts for the TV, the newest last
     std::string shown_, theirTitle_ = "TV", lastTitle_;
     std::optional<std::string> asked_;
-    Entity tv_, turnedOff_;
-    int movie_ = kNoMovie;
+    std::vector<Lit> lit_;
+    std::vector<Entity> turnedOff_;
+    int movie_ = kNoMovie;  // on the remote's TV
+    static inline std::atomic<uint64_t> poweredAt_ = 0;
 };
 
 // The hooks outlive a television, so what they use does too.

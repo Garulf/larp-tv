@@ -2,6 +2,7 @@
 #pragma once
 #include <cmath>
 #include "game.h"
+#include "screen.h"
 
 namespace world {
 
@@ -64,6 +65,16 @@ inline bool nearestTv(const Vector3& center, float radius, game::Object& tv) {
         found = true;
     }
     return found;
+}
+
+// The object at a place that the game has a movie on.
+inline bool movieAt(const Vector3& place, float reach, game::Object& tv) {
+    for (const auto& object : game::objectsNear(place, reach)) {
+        if (!MovieSwap::playsMovie(object.entity)) continue;
+        tv = object;
+        return true;
+    }
+    return false;
 }
 
 }  // namespace world

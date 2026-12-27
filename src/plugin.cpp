@@ -14,7 +14,9 @@
 #include "remote.h"
 #include "screen.h"
 #include "spinner.h"
+#include "stations.h"
 #include "voice.h"
+#include "wild.h"
 
 static HMODULE module_;
 static std::vector<Key> pressed;  // since the last frame; the handler and the script share a thread
@@ -60,9 +62,11 @@ public:
             if (isFromHook(key.code)) press(key);
         if (closing_) closeOnceLetGo();
         if (!menu_.isOpen()) giveInputBack();
+        sets_ = remote::theRemote.sets();
         obeyRemote();
         usePhone();
         obeyApp();
+        lookAfterWildTvs();
         if (watching()) watch();
         if (menu_.isOpen()) {
             menu_.update(model());
@@ -105,7 +109,7 @@ public:
 
 private:
     static constexpr const char* kNoTv = "No TV near you. Go closer to one.";
-    static constexpr float kNear = 10, kNearForApp = 30, kForget = 60, kSameTv = 0.5f;
+    static constexpr float kNear = 10, kNearForApp = 30, kForget = 60, kSameTv = 0.5f, kWildFrom = 20, kWildTo = 30;
     static constexpr float kLitDims = 3;  // a TV that plays a movie shines by itself: brightness 3 looks like the game's channels
     static constexpr float kOffNeeds = 3;  // the same TV switched off gives no light, in rooms that are mostly dim
     static constexpr uint64_t kLostMs = 3000, kSpinnerMs = 33, kLetGoMs = 150, kHeldTooLongMs = 2000, kLastSoundMs = 500, kTellAppMs = 1000, kCodeMs = 270000, kMovieLoadsMs = 2000;
@@ -152,8 +156,18 @@ private:
         if (!keyboard_.start()) game::log("no keyboard hook: fast typing may lose letters");
         if (!owner_) owner_ = inputOwnerPush(module_, "larp-tv", VH_BLOCK_KEYBOARD | VH_BLOCK_PAD_NAV);
         link_.say("list");  // the file may have been edited by hand
-        if (!watching()) tvNear_ = world::nearestTv(world::player(), kNear, tv_);
+        findTv();
     }
+
+    // The TV that the menu is for: the one that is watched, also from afar, or the nearest.
+    void findTv() {
+        if (watching() && !isWild_) return;
+        game::Object found;
+        tvNear_ = world::nearestTv(world::player(), kNear, found);
+        if (watching() && (!tvNear_ || !isSame(found.position))) turnOff();
+        if (tvNear_) tv_ = found;
+    }
+    bool isSame(const Vector3& place) const { return game::distance(place, tv_.position) < kSameTv; }
 
     // ViceHook's window comes and goes with the menu, and Windows misses a key that is let go at that moment: Escape
     // would stay down and open the game's pause menu. So the menu only opens and closes while no key is down.
@@ -216,22 +230,68 @@ private:
         auto& remote = remote::theRemote;
         const auto asked = remote.asked();
         const auto off = remote.turnedOff();
-        const bool isOff = off && game::distance(*off, tv_.position) < kSameTv;
+        const bool isOff = std::ranges::any_of(off, [&](const Vector3& place) { return isSame(place); });
+        if (watching() && asked) leaveToPlayer();
         if (watching() && (isOff || (asked && asked->empty()))) turnOff();
-        Vector3 at;
-        if (asked && !asked->empty() && *asked != url_ && (isSwitchedOn() || remote.whereIsTv(at))) {
-            if (watching() && !isSwitchedOn()) turnOff();
-            if (watching() || world::nearestTv(at, kSameTv, tv_)) tuneHere(*asked);
-        }
+        if (asked && !asked->empty() && *asked != url_) tuneByRemote(*asked);
+
+        const auto place = remotesTv();
+        const bool isHere = watching() && place && isSame(*place);
         auto channels = ticks::only(true, listed());
-        if (cast_.isOn()) channels.push_back({url_, "YouTube"});
-        remote.update(std::move(channels), isSwitchedOn() ? url_ : "");
+        if (watching() && std::ranges::find(channels, url_, &ticks::Channel::url) == channels.end()) channels.push_back({url_, cast_.isOn() ? "YouTube" : nameOf(listed(), url_)});
+        remote.update(std::move(channels), isHere && !isWaiting_ ? url_ : "", place ? movieAt(*place) : remote::kNoMovie);
     }
-    // The game has the TV on, so its remote works on what we show there.
-    bool isSwitchedOn() const { return watching() && (isRemotesTv() || carrier_.isOnTv()); }
+
+    void tuneByRemote(const std::string& url) {
+        const auto place = remotesTv();
+        if (!place) return;
+        if (watching() && !isSame(*place)) turnOff();
+        if (watching() || world::nearestTv(*place, kSameTv, tv_)) tuneHere(url);
+    }
+
+    // The TV that the game's remote is for: the nearest of those that are on.
+    std::optional<Vector3> remotesTv() const {
+        const Vector3 me = world::player();
+        std::optional<Vector3> nearest;
+        if (watching() && carrier_.isOnTv()) nearest = tv_.position;
+        for (const auto& set : sets_)
+            if (!nearest || game::distance(set.position, me) < game::distance(*nearest, me)) nearest = set.position;
+        return nearest;
+    }
+    int movieAt(const Vector3& place) const {
+        const auto set = std::ranges::find_if(sets_, [&](const auto& one) { return game::distance(one.position, place) < kSameTv; });
+        return set == sets_.end() ? remote::kNoMovie : set->movie;
+    }
     bool isRemotesTv() const {
-        Vector3 at;
-        return remote::theRemote.whereIsTv(at) && game::distance(at, tv_.position) < kSameTv;
+        return std::ranges::any_of(sets_, [&](const auto& set) { return isSame(set.position); });
+    }
+
+    // The game switched these on, not the player.
+    void lookAfterWildTvs() {
+        std::vector<uint64_t> tvs;
+        for (const auto& set : sets_)
+            if (!set.isPlayers && !stations_.isFixed(set.position)) tvs.push_back(set.id);
+        wild_.see(tvs, listed());
+        const Vector3 me = world::player();
+        if (watching()) {
+            if (isWild_ && (!isRemotesTv() || game::distance(tv_.position, me) > kWildTo)) turnOff();
+            return;
+        }
+        const remote::Set* nearest = nullptr;
+        for (const auto& set : sets_)
+            if (!wild_.channelOf(set.id).empty() && game::distance(set.position, me) < (nearest ? game::distance(nearest->position, me) : kWildFrom)) nearest = &set;
+        if (!nearest || nearest->movie == remote::kNoMovie) return;
+        if (world::movieAt(nearest->position, kSameTv, tv_)) tuneWild(wild_.channelOf(nearest->id));
+    }
+
+    // The game's channel stays on until the first picture of ours is there.
+    void tuneWild(const std::string& url) {
+        url_ = url;
+        isWild_ = isWaiting_ = true;
+        lastDrawn_ = nullptr;
+        queue_.retune(++generation_);
+        link_.say("tune " + std::to_string(generation_) + " " + url);
+        game::log("a TV of the game's %.0f m away gets %s", game::distance(tv_.position, world::player()), url.c_str());
     }
 
     // The video on the TV was sent by YouTube's own app on a real phone, so it belongs to none of the channels.
@@ -272,7 +332,7 @@ private:
         for (auto& [video, preview] : link_.takePreviews()) phone_.receive(video, std::move(preview));
         if (phone_.wasOpened()) {
             link_.say("list");
-            phoneNotice_ = watching() || isTvNear() ? "" : kNoTv;
+            phoneNotice_ = cast_.isOn() || isTvNear() ? "" : kNoTv;
         }
         const phone::Now now = phoneNow();
         for (const phone::Choice& choice : phone_.frame(now)) obeyPhone(choice);
@@ -325,7 +385,7 @@ private:
             phoneNotice_ = kNoTv;
             return false;
         }
-        if (watching() && game::distance(tv.position, tv_.position) > kSameTv) turnOff();
+        if (watching() && !isSame(tv.position)) turnOff();
         if (!watching()) tv_ = tv;
         return tvNear_ = true;
     }
@@ -337,6 +397,7 @@ private:
 
     bool castHere(cast::Video video, double seconds = 0) {
         if (!lightUp()) return false;
+        leaveToPlayer();
         if (!cast_.isOn()) before_ = url_;
         url_ = video.channel;
         endsAt_ = 0;
@@ -382,22 +443,22 @@ private:
 
     // After a cast the TV goes back to what it was on.
     void stopPlaying() {
+        leaveToPlayer();
         const bool goesBack = cast_.isOn() && !before_.empty();
         goesBack ? tuneHere(before_) : turnOff();
     }
 
     void tune(const std::string& url) {
         if (!link_.connected()) return;
-        if (!watching()) {
-            tvNear_ = world::nearestTv(world::player(), kNear, tv_);
-            if (!tvNear_ && !placeTv()) return;
-        }
+        findTv();
+        if (!watching() && !tvNear_ && !placeTv()) return;
         tuneHere(url);
     }
 
     // Makes the TV ours, if it isn't yet.
     bool lightUp() {
-        if (watching()) return true;
+        isWild_ = isWaiting_ = false;
+        if (screen_.isAttached()) return true;
         if (!picture_.isMade() && !picture_.create()) return link_.setStatus("The game made no picture for the TV"), false;
         litAt_ = GetTickCount64();
         if (screen_.attach(tv_)) return true;
@@ -407,6 +468,7 @@ private:
 
     void tuneHere(const std::string& url) {
         if (!lightUp()) return;
+        leaveToPlayer();
         endCast();
         url_ = url;
         lastDrawn_ = nullptr;
@@ -426,6 +488,7 @@ private:
         carrier_.close();
         screen_.detach();
         url_.clear();
+        isWild_ = isWaiting_ = false;
         hush();
         link_.setStatus("");
     }
@@ -433,7 +496,8 @@ private:
     void watch() {
         if (!link_.connected() || game::distance(world::player(), tv_.position) > kForget) return turnOff();
         if (cast_.isOn()) keepCasting();
-        if (!watching() || (!screen_.alive() && !findAgain())) return;
+        if (!watching() || (isWaiting_ && !showWild())) return;
+        if (!screen_.alive() && (isWild_ ? turnOff(), true : !findAgain())) return;
         voice::Voice::setVolume(volume_ / 100.0f);
         const int movie = movieOnTv();
         voice::Voice::carry(&feed_, movie);
@@ -452,9 +516,27 @@ private:
         }
     }
 
+    // The player has chosen something for this TV, or nothing.
+    void leaveToPlayer() {
+        for (const auto& set : sets_)
+            if (isSame(set.position)) wild_.giveBack(set.id);
+    }
+
+    bool showWild() {
+        if (!queue_.size()) return false;
+        const bool isLit = lightUp();
+        isWild_ = true;
+        if (!isLit) return turnOff(), false;
+        if (const ticks::TickPtr first = queue_.pop()) {  // stands still until the sound begins
+            lastDrawn_ = first.get();
+            draw(first->picture.data());
+        }
+        return true;
+    }
+
     // The movie whose sound is ours: the one the game shows on the TV, else one of our own.
     int movieOnTv() {
-        const int theirs = isRemotesTv() ? remote::theRemote.movie() : voice::kNoMovie;
+        const int theirs = movieAt(tv_.position);
         if (theirs == voice::kNoMovie) return carrier_.movieFor(tv_.entity);
         carrier_.giveWay();
         return theirs;
@@ -544,6 +626,10 @@ private:
     std::string url_;     // the channel on the TV, or that of the video cast to it
     std::string before_;  // the channel to go back to after the cast, or nothing
     cast::Cast cast_;
+    std::vector<remote::Set> sets_;  // the TVs that the game has on
+    WildTvs wild_{configGetInt("", "wild", 50), GetTickCount()};
+    Stations stations_;
+    bool isWild_ = false, isWaiting_ = false;  // a TV that the player didn't choose has our channel, or will have it
     bool tvNear_ = false, closing_ = false;
     int owner_ = 0;
     uint32_t generation_ = 0, picturesShown_ = 0;
