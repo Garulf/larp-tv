@@ -22,7 +22,6 @@ public:
         module_ = module;
         if (!canvas_.isMade() || !nativeWatch(kPeekMessage, onMessage)) return false;
         if (!PhoneIcon::install(module)) game::log("the phone shows a grey tile: the game's code differs");
-        phoneScreenOpen();  // from the first time this is asked, ViceHook watches the phone
         return phoneAppAdd(kApp, PhoneIcon::kKey);
     }
 
@@ -49,12 +48,13 @@ public:
         drawn_.clear();
         waitsForRelease_ = true;
         closing_ = false;
+        lastSeen_ = GetTickCount64();
         return owner_;
     }
 
     phone::Choice frame(const Model& model) {
         if (!owner_) return {};
-        if (!phoneScreenOpen()) return leave(), phone::Choice{};
+        if (isPutAway()) return leave(), phone::Choice{};
         holdGamePad(module_, "larp-tv phone", VH_PADMASK_LEFT_STICK);
         if (closing_) return closeOnceLetGo(), phone::Choice{};
         pages_.update(model.now, shown());
@@ -99,7 +99,7 @@ private:
     static constexpr uint64_t kPeekMessage = 0x0D8086C86FDC8EFCull;
     static constexpr uint32_t kCellphone = 0xC44A10D7, kItemFocused = 0x984750E7, kItemSelected = 0xB841988C, kLaunchFocusedApp = 0xE15DE0A1;
     static constexpr uint32_t kApp = 0x4C545631;  // "LTV1", which no app of the game has
-    static constexpr uint64_t kLetGoMs = 150, kHeldTooLongMs = 2000, kSettledMs = 150, kSearchMs = 250, kSpinnerMs = 50;
+    static constexpr uint64_t kLetGoMs = 150, kHeldTooLongMs = 2000, kSettledMs = 150, kSearchMs = 250, kSpinnerMs = 50, kGoneMs = 1000;
     static constexpr size_t kMostPreviews = 300;  // 25 MB
     static constexpr SHORT kPushed = 16000;
 
@@ -185,6 +185,13 @@ private:
         return pages_.isLoading() ? look + '\n' + std::to_string(now / kSpinnerMs) : look;
     }
 
+    // ViceHook's phoneScreenOpen says no all the time when another mod has hooked the game's drawing before it.
+    bool isPutAway() {
+        const uint64_t now = GetTickCount64();
+        if (isInHand() && MovieSwap::playsMovie(handset_.entity)) lastSeen_ = now;
+        return now - lastSeen_ > kGoneMs;
+    }
+
     bool isInHand() {
         game::Object now;
         if (handset_.entity && game::describe(handset_.entity, now) && now.model == handset_.model) return true;
@@ -218,5 +225,5 @@ private:
     uint32_t focused_ = 0;
     int owner_ = 0;
     bool waitsForRelease_ = false, closing_ = false;
-    uint64_t closingSince_ = 0, letGoAt_ = 0, nextSearch_ = 0, waitingSince_ = 0;
+    uint64_t closingSince_ = 0, letGoAt_ = 0, nextSearch_ = 0, waitingSince_ = 0, lastSeen_ = 0;
 };

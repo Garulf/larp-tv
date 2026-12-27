@@ -10,7 +10,8 @@ for file in larp.exe d3dcompiler_47.dll controls.ini mods/ViceHook.dll; do
   cp --update --preserve=timestamps "$HOME/projects/larp-main/$release/$file" "$test_dir/tree/$release/$file"
 done
 cp "$test_dir/larp-tv.asi" "$test_dir/tree/$release/mods/larp-tv.asi"
-rm -f "$test_dir/tree/$release/mods/"{larp-tv.ini,stand.asi}  # nothing left from the last run
+rm -f "$test_dir/tree/$release/mods/"{larp-tv.ini,stand.asi,larp-phone.asi}  # nothing left from the last run
+[ ! -f "$test_dir/beside" ] || while read -r mod; do cp "$HOME/projects/larp-main/$release/mods/$mod" "$test_dir/tree/$release/mods/"; done < "$test_dir/beside"
 [ ! -f "$test_dir/stand.asi" ] || cp "$test_dir/stand.asi" "$test_dir/tree/$release/mods/"
 # The helper the player installed keeps the usual port.
 { echo "port = 47611"; [ ! -f "$test_dir/larp-tv.ini" ] || cat "$test_dir/larp-tv.ini"; } > "$test_dir/tree/$release/mods/larp-tv.ini"

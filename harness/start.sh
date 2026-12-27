@@ -6,11 +6,13 @@
 # harness/live.sh until told to stop. A second word names another build to play with, such as larp-tv-sound-probe. A third word,
 # "pattern", plays signals that can be measured (harness/pattern.py) in place of YouTube. Any other third word is a channel
 # list to play, which may hold Plex channels: the player's own plex.txt is used for those.
+# BESIDE="larp-phone.asi" plays with that plugin of the player's own mods folder too.
 # Without a word it is the self-test. Every run is filmed to video.mkv.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 copy=$(mktemp -d)
 trap 'rm -rf "$copy"' EXIT
+[ -z "${BESIDE:-}" ] || printf '%s\n' $BESIDE > "$copy/beside"
 cp -r harness/{run.sh,prepare.sh,record.sh,input.txt} "$copy/"
 if [ "${1:-}" = real ]; then
   cp build/larp-tv.asi "$copy/larp-tv.asi"
@@ -34,7 +36,7 @@ else
 fi
 touch "$copy/film"
 mkdir "$copy/helper" && cp -r helper/larp_tv "$copy/helper/"
-timeout 20 ssh -o BatchMode=yes albedo '! systemctl --user is-active -q larp-tv-queue && cd ~/Games/larp-tv && rm -rf helper larp-tv.ini timed.txt film live stand.asi pattern.py channel-list.txt'
+timeout 20 ssh -o BatchMode=yes albedo '! systemctl --user is-active -q larp-tv-queue && cd ~/Games/larp-tv && rm -rf helper larp-tv.ini timed.txt film live stand.asi pattern.py channel-list.txt beside'
 timeout 60 scp -qr -o BatchMode=yes "$copy/." albedo:Games/larp-tv/
 timeout 20 ssh -o BatchMode=yes albedo 'bash -s' <<'X'
 if [ -e /tmp/victory-albedo.lock.d ] || systemctl --user is-active -q larp-ma-radio-proof || systemctl --user is-active -q larp-game-session || pgrep -f "[l]arp\.exe run" >/dev/null; then
