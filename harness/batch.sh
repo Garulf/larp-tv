@@ -4,6 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 lines=$(printf '%s\n' "$@")
+! grep -qvE '^[0-9]+ ' <<< "$lines" || { echo "each line starts with whole seconds"; exit 1; }
 names=$(sed -n 's/^[0-9]* picture //p' <<< "$lines")
 timeout 110 ssh -o BatchMode=yes albedo 'bash -s' <<X
 cd ~/Games/larp-tv
