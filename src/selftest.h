@@ -1,4 +1,4 @@
-// Test build only (build.sh --selftest): plays a script of key presses through the real menu and asks run.sh for
+// Test build only (build.sh --selftest), with a list that holds two Plex channels: plays a script of key presses through the real menu and asks run.sh for
 // a picture at each step.
 #pragma once
 
@@ -99,18 +99,17 @@ static const Step kSteps[] = {
     {59, [](const Television&) { key(VK_DOWN); key(VK_RETURN); type("@veritasium"); }},
     {60, [](const Television&) { shot("typing"); }},
     {62, [](const Television&) { key(VK_RETURN); }},
-    {72, [](const Television& tv) { report(tv, "added"); shot("added"); key(VK_RETURN); }},
-    {88, [](const Television& tv) { report(tv, "third channel"); shot("third"); key(VK_ESCAPE); }},
+    {72, [](const Television& tv) { report(tv, "added"); shot("added"); key(VK_ESCAPE); }},
     {91, [](const Television&) { shot("closed"); }},
     {93, [](const Television&) { key(VK_PRIOR); }},
-    {94, [](const Television& tv) { moveTo(tv, 5); key(VK_RETURN); report(tv, "before off"); }},
+    {94, [](const Television& tv) { moveTo(tv, 4); key(VK_RETURN); report(tv, "before off"); }},
     {97, [](const Television& tv) { report(tv, "off"); shot("off"); }},
     {98, [](const Television&) { key(VK_ESCAPE); teleport(2001.47f, 1588.82f, 25.72f); }},
     {110, [](const Television&) { standBeforeTheHotelTv(); }},
     {112, [](const Television& tv) { report(tv, "hotel"); key(VK_PRIOR); }},
     {113, [](const Television& tv) { moveTo(tv, 0); key(VK_RETURN); }},
     {114, [](const Television& tv) { film(tv); }},
-    {128, [](const Television& tv) { report(tv, "hotel TV"); shot("hotel-3"); moveTo(tv, 7); key(VK_LEFT); key(VK_LEFT); }},
+    {128, [](const Television& tv) { report(tv, "hotel TV"); shot("hotel-3"); moveTo(tv, 6); key(VK_LEFT); key(VK_LEFT); }},
     {131, [](const Television&) { shot("hotel-1"); for (int i = 0; i < 5; ++i) key(VK_RIGHT); }},
     {134, [](const Television& tv) { report(tv, "hotel TV brighter"); shot("hotel-6"); }},
     {136, [](const Television&) { game::log("RESULT done"); }},

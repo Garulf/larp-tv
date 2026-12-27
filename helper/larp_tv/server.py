@@ -11,13 +11,13 @@ the TV shows of a cast ("casting", STATE is none, loading, playing or paused), a
 ("refused"). "code" asks for a code to link the app with.
 It gets messages: a header (type, generation, length) and the content.
   L  the channels, one a line: url TAB name        S  a status line for the menu
-  V  what a channel has to choose from: its url, then a line for each programme, VIDEO TAB seconds TAB title,
+  V  what a channel has to choose from: its url, then a line for each programme, VIDEO TAB seconds TAB title (0 seconds: live),
      or one line with "!" and why there is nothing
   E  a cast is over: nothing when the video ended, or why it could not be played
   C  a command from YouTube's app, words split by TABs: play VIDEO SECONDS | pause | resume | seek SECONDS | stop |
      volume PERCENT, and what the helper has found out about a video that the app sent: about VIDEO SECONDS WHOSE TITLE
   K  how the link to the app stands, two lines: the linked phones, and the code or "!" and why there is none
-  P  a preview picture: VIDEO, a line break, and 192 x 108 pixels of BGRA, or nothing when it has none
+  P  a preview picture: VIDEO, a line break, and 384 x 216 pixels of BGRA, or nothing when it has none
   T  a tick: SOUND_BYTES of s16le stereo, then PICTURE_BYTES of RGBA
 A tick or status of an older generation than the plugin's last tune or stop is dropped there.
 """
@@ -222,7 +222,7 @@ class Broadcast:
         source = self._channel.source
         if schedule := self._stations.get(source.url):
             return schedule
-        items = self._catalogue.programmes(self._channel, self._youtube, self._plex)
+        items = [i for i in self._catalogue.programmes(self._channel, self._youtube, self._plex) if not i.is_live]
         if not items:
             return None
         now = time.time()
@@ -481,7 +481,7 @@ class Session:
             self._status(0, f"Looking for {text}...")
             name = (self._plex() if source.kind == "plex" else self._youtube()).name(source)
             self._channels.add(name, source)
-            self._status(0, f"Added {name}")
+            self._status(0, f"Added {name}" if source.kind == "plex" else f"Added {name} to the phone")
             self._send_channels()
         except (BadAddress, LookupFailed) as reason:
             log.info("add %r: %s", text, reason)

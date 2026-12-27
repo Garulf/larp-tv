@@ -22,113 +22,118 @@ static void readsHowTheAppIsLinked() {
     CHECK(grouped("123456789012") == "123 456 789 012" && grouped("").empty());
 }
 
-static void goesInAndOut() {
-    Pages pages;
-    Now now{{{"a", "A"}, {"b", "B"}, {"c", "C"}}, "", "", {}, {}};
-    const auto press = [&](Press what) {
-        const Choice choice = pages.press(what);
-        pages.update(now, 2);
-        return choice;
-    };
-    pages.update(now, 2);
-    CHECK(pages.rows().size() == 4 && !pages.inChannel());
-    press(Press::Down);
-    Choice choice = press(Press::Select);
-    CHECK(choice.act == Act::List && choice.channel == "b" && pages.isLoading() && pages.title() == "B" && pages.rows().size() == 1);
-    CHECK(press(Press::Select).act == Act::Watch);
-    pages.receive(parseListing("b\nv1\t10\tFirst\nv2\t20\tSecond"));
-    now.watching = "b", now.title = "Second";
-    pages.update(now, 2);
-    CHECK(!pages.isLoading() && pages.rows().size() == 3 && !pages.rows()[0].isOn && !pages.rows()[1].isOn && pages.rows()[2].isOn);
-    press(Press::Up);  // from the first to the last
-    CHECK(pages.selected() == 2 && pages.first() == 1);
-    choice = press(Press::Select);
-    CHECK(choice.act == Act::Cast && choice.channel == "b" && choice.video.url == "v2" && choice.video.title == "Second" && choice.video.seconds == 20);
-    CHECK(press(Press::Back).act == Act::None && !pages.inChannel() && pages.selected() == 1);
-    CHECK(pages.rows().size() == 6 && pages.rows()[1].isOn);
-    press(Press::Up), press(Press::Up);
-    CHECK(press(Press::Select).act == Act::Code && pages.onLink());
-    CHECK(press(Press::Select).act == Act::None && pages.onLink());
-    CHECK(press(Press::Back).act == Act::None && !pages.onLink());
-    press(Press::Up);
-    CHECK(press(Press::Select).act == Act::Off);
-    press(Press::Up);
-    CHECK(press(Press::Select).act == Act::Skip);
-    now.watching.clear();
-    pages.update(now, 2);
-    CHECK(pages.rows().size() == 4 && pages.selected() == 3);
-    CHECK(press(Press::Back).act == Act::Close);
+static Now someChannels() {
+    Now now;
+    now.hasHelper = true;
+    now.channels = {{"a", "A"}, {"b", "B"}, {"c", "C"}, {"d", "D"}};
+    now.volume = 40;
+    return now;
 }
 
-static void tunesToPlexChannelsAtOnce() {
-    Pages pages;
-    const Now now{{{"plex show: House", "House"}}, "", "", {}, {}};
-    pages.update(now, 5);
-    const Choice choice = pages.press(Press::Select);
-    CHECK(choice.act == Act::Watch && choice.channel == "plex show: House" && !pages.inChannel());
+static Pages opened(const Now& now) {
+    Pages pages({3, 2});
+    pages.begin();
+    pages.update(now);
+    return pages;
 }
 
-static void controlsWhatIsCast() {
-    Pages pages;
-    Now now{{{"a", "A"}}, "", "", Casting{"v2", "Second", "A", 20, 3, 70}, {}};
-    const auto press = [&](Press what) {
-        const Choice choice = pages.press(what);
-        pages.update(now, 5);
-        return choice;
-    };
-    pages.receive(parseListing("a\nv1\t10\tFirst\nv2\t20\tSecond"));
-    pages.update(now, 5);
-    CHECK(pages.rows().size() == 4 && !pages.rows()[0].isOn);
-    press(Press::Select);
-    CHECK(!pages.rows()[1].isOn && pages.rows()[2].isOn);
-    pages.openControls();
-    CHECK(pages.onControls() && !pages.isOnJump() && press(Press::Select).act == Act::PauseOrPlay);
-    CHECK(press(Press::Up).act == Act::Louder && press(Press::Down).act == Act::Quieter);
-    press(Press::Left), press(Press::Left);
-    CHECK(press(Press::Select).act == Act::JumpBack && pages.isOnJump());
-    press(Press::Right), press(Press::Right);
-    CHECK(press(Press::Select).act == Act::JumpOn);
-    press(Press::Right), press(Press::Right);
-    CHECK(press(Press::Select).act == Act::Off);
-    CHECK(press(Press::Back).act == Act::None && !pages.onControls() && pages.inChannel());
-    press(Press::Back), press(Press::Down);
-    CHECK(press(Press::Select).act == Act::None && pages.onControls() && pages.button() == 1);
-    now.casting.reset();
-    pages.update(now, 5);
-    CHECK(!pages.onControls() && pages.rows().size() == 2);
+static void listsChannels() {
+    Now now = someChannels();
+    Pages pages = opened(now);
+    View view = pages.view();
+    CHECK(view.words["CHANNEL_0"] == "A" && view.words["CHANNEL_1"] == "B" && view.words["CHANNEL_2"] == "C");
+    CHECK(view.shown["channel2"] && !view.shown.contains("channel3") && !view.words.contains("CHANNEL_3"));  // no more than there is room for
+    CHECK(view.words["NOW"] == "Ready to cast" && !view.shown["noted"] && view.shown["ready"]);
+
+    now.channels.clear();
+    pages.update(now);
+    view = pages.view();
+    CHECK(view.shown["noted"] && view.shown["ready"] && !view.shown["channel0"] && view.words["NOTE"].starts_with("No channels yet"));
+
+    pages.update({});
+    view = pages.view();
+    CHECK(view.shown["noted"] && !view.shown["ready"] && view.words["NOTE"] == "The TV helper is not running");
+}
+
+static void opensAChannel() {
+    const Now now = someChannels();
+    Pages pages = opened(now);
+    CHECK(pages.choose("CHANNEL_3").act == Act::None && pages.choose("VIDEO_0").act == Act::None);
+    Choice choice = pages.choose("CHANNEL_1");
+    CHECK(choice.act == Act::List && choice.channel == "b" && pages.channel() == "b");
+    View view = pages.view();
+    CHECK(view.words["HEADING"] == "B" && view.shown["notedvideos"] && view.words["NOTE_VIDEOS"] == "Loading..." && !view.shown["video0"]);
+
+    pages.receive(parseListing("b\nv1\t10\tFirst\nv2\t70\tSecond\nv3\t30\tThird"));
+    view = pages.view();
+    CHECK(!view.shown["notedvideos"] && view.shown["video1"] && !view.shown.contains("video2"));
+    CHECK(view.words["VIDEO_1"] == "Second" && view.words["VIDEO_1_DETAIL"] == "1:10");
+    choice = pages.choose("VIDEO_1");
+    CHECK(choice.act == Act::Cast && choice.channel == "b" && choice.video.url == "v2" && choice.video.title == "Second" && choice.video.seconds == 70);
+}
+
+static void marksWhatIsLive() {
+    Now now = someChannels();
+    Pages pages = opened(now);
+    pages.choose("CHANNEL_0");
+    pages.receive(parseListing("a\nv1\t0\tRadio"));
+    CHECK(pages.view().words["VIDEO_0_DETAIL"] == "LIVE" && pages.choose("VIDEO_0").act == Act::Cast);
+
+    now.casting = Casting{"v1", "Radio", "A", 0, 25, false, false};
+    pages.update(now);
+    View view = pages.view();
+    CHECK(view.shown["casting"] && !view.shown["timed"] && view.words["NOW_POSITION"] == "LIVE" && view.levels["position"] == 0);
 }
 
 static void asksAgainAfterAProblem() {
-    Pages pages;
-    const Now now{{{"a", "A"}}, "", "", {}, {}};
-    pages.update(now, 5);
-    pages.press(Press::Select);
-    pages.receive(parseListing("a\n!Plex did not answer"));
-    pages.update(now, 5);
-    CHECK(pages.problem() == "Plex did not answer" && !pages.isLoading());
-    pages.press(Press::Back);
-    pages.update(now, 5);
-    pages.press(Press::Select);
-    CHECK(pages.isLoading() && pages.problem().empty());
-    Pages none;
-    none.update({}, 5);
-    CHECK(none.press(Press::Select).act == Act::None && none.press(Press::Down).act == Act::None);
+    const Now now = someChannels();
+    Pages pages = opened(now);
+    pages.choose("CHANNEL_0");
+    pages.receive(parseListing("a\n!no answer"));
+    CHECK(pages.view().words["NOTE_VIDEOS"] == "no answer");
+    pages.choose("CHANNEL_0");
+    CHECK(pages.view().words["NOTE_VIDEOS"] == "Loading...");
 }
 
-static void repeatsWhileHeld() {
-    Repeater key, once;
-    int presses = 0, single = 0;
-    for (uint64_t now = 1000; now < 2000; now += 10) presses += key.press(true, now, true), single += once.press(true, now, false);
-    CHECK(presses == 8 && single == 1);
-    CHECK(!key.press(false, 2000, true) && key.press(true, 2010, true));
+static void showsThePlayer() {
+    Now now = someChannels();
+    Pages pages = opened(now);
+    CHECK(pages.view().words["NOW_HEADING"] == "Ready to cast" && !pages.view().shown["casting"] && pages.choose("MAIN").act == Act::None);
+
+    pages.choose("CHANNEL_0");
+    pages.receive(parseListing("a\nv1\t100\tFirst"));
+    now.casting = Casting{"v1", "First", "A", 100, 25, true, false};
+    pages.update(now);
+    View view = pages.view();
+    CHECK(view.shown["casting"] && view.shown["timed"] && view.levels["volume"] == 0.4f && view.levels["position"] == 0.25f && view.words["NOW_POSITION"] == "0:25" && view.words["NOW_LENGTH"] == "1:40");
+    CHECK(view.words["NOW_DETAIL"] == "Paused on TV" && view.shown["video0on"]);
+
+    for (const auto& [word, act] : {std::pair{"JUMP_BACK", Act::JumpBack}, {"MAIN", Act::PauseOrPlay}, {"JUMP_ON", Act::JumpOn}, {"STOP", Act::Off}, {"QUIETER", Act::Quieter}, {"LOUDER", Act::Louder}})
+        CHECK(pages.choose(word).act == act);
+}
+
+static void linksARealPhone() {
+    Now now = someChannels();
+    Pages pages = opened(now);
+    CHECK(pages.choose("LINK").act == Act::Code && pages.onLink());
+    View view = pages.view();
+    CHECK(view.shown["linking"] && !view.shown["player"] && view.words["CODE"] == "Asking YouTube...");
+    now.app = {"Pixel", "123456789012", ""};
+    pages.update(now);
+    view = pages.view();
+    CHECK(view.words["CODE"] == "123 456 789 012" && view.words["LINKED"] == "Linked now: Pixel" && view.words["LINK_DETAIL"] == "Linked: Pixel");
+    CHECK(pages.choose("STOP").act == Act::None && pages.onLink());  // the player's buttons are not to be seen
+    pages.choose("CHANNEL_0");
+    CHECK(!pages.onLink() && pages.view().shown["player"]);
 }
 
 int main() {
-    readsHowTheAppIsLinked();
     readsListings();
-    goesInAndOut();
-    tunesToPlexChannelsAtOnce();
-    controlsWhatIsCast();
+    readsHowTheAppIsLinked();
+    listsChannels();
+    opensAChannel();
+    marksWhatIsLive();
     asksAgainAfterAProblem();
-    repeatsWhileHeld();
+    showsThePlayer();
+    linksARealPhone();
 }

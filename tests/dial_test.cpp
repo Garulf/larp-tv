@@ -9,17 +9,17 @@
 
 using namespace dial;
 
-// The TV as the player sees it: the game's three channels a, b and c, and the YouTube channels 0, 1, ...
+// The TV as the player sees it: the game's three channels a, b and c, and our channels 0, 1, ...
 struct Tv {
     int count;
-    int game = 0, youtube = kBuiltin;
+    int game = 0, ours = kBuiltin;
 
     char press(int way) {
         const Builtin on = game == 0 ? Builtin::First : game == 2 ? Builtin::Last : Builtin::Between;
-        const Step step = turn(way, on, youtube, count);
+        const Step step = turn(way, on, ours, count);
         if (step.gameMoves) game = (game + way + 3) % 3;
-        youtube = step.youtube;
-        return youtube == kBuiltin ? char('a' + game) : char('0' + youtube);
+        ours = step.ours;
+        return ours == kBuiltin ? char('a' + game) : char('0' + ours);
     }
     std::string presses(const std::string& ways) {
         std::string seen;
@@ -35,7 +35,7 @@ int main() {
     CHECK(Tv{3}.presses("<<<><<") == "210" "10c");
     CHECK(Tv{0}.presses(">>>><<") == "bcabac");
 
-    // On a TV that the game has off there is nothing to see but the YouTube channels.
+    // On a TV that the game has off there is nothing to see but our channels.
     CHECK((turn(1, Builtin::None, 2, 3) == Step{0, false}));
     CHECK((turn(1, Builtin::None, 0, 3) == Step{1, false}));
     CHECK((turn(-1, Builtin::None, 0, 3) == Step{2, false}));

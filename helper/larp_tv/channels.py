@@ -14,7 +14,8 @@ VIDEO_ID = re.compile(r"[\w-]{11}")
 STARTER = """\
 # One channel a line: Name = address. The address is a @handle or the link of a YouTube
 # channel, playlist or video. The name can be left out. Lines that start with # are skipped.
-# With a Plex server in plex.txt: 90s Sitcoms = plex show: Seinfeld, Frasier
+# These are in the YouTube app on the phone in the game, to cast to a TV.
+# With a Plex server in plex.txt the TVs get channels too: 90s Sitcoms = plex show: Seinfeld, Frasier
 # or Movie Night = plex movies: Comedy (a library, genre or collection).
 Lofi Girl = @LofiGirl
 NASA = @NASA

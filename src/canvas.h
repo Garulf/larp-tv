@@ -65,12 +65,13 @@ public:
         return extent.cx;
     }
 
-    // Into an image of the game's, which has red first.
-    void copyTo(uint8_t* pixels, uint32_t pitch) const {
+    // Into an image of the game's, which has red first. ROUND corners are see-through.
+    void copyTo(uint8_t* pixels, uint32_t pitch, float round = 0) const {
+        const Box all{0, 0, width_, height_};
         for (int y = 0; y < height_; ++y) {
             auto* row = reinterpret_cast<uint32_t*>(pixels + size_t(pitch) * y);
             const uint32_t* ours = pixels_ + size_t(width_) * y;
-            for (int x = 0; x < width_; ++x) row[x] = 0xFF000000u | (ours[x] & 0xFF) << 16 | (ours[x] & 0xFF00) | (ours[x] >> 16 & 0xFF);
+            for (int x = 0; x < width_; ++x) row[x] = uint32_t(std::lround(inside(all, x, y, round) * 255)) << 24 | (ours[x] & 0xFF) << 16 | (ours[x] & 0xFF00) | (ours[x] >> 16 & 0xFF);
         }
     }
 
@@ -83,13 +84,19 @@ private:
         return part(16) | part(8) | part(0);
     }
 
+    // How much of a pixel is inside a box with round corners.
+    static float inside(const Box& box, int x, int y, float round) {
+        if (round <= 0) return 1;
+        const float right = std::max({round - float(x) - 0.5f, float(x) + 0.5f - float(box.width) + round, 0.0f});
+        const float down = std::max({round - float(y) - 0.5f, float(y) + 0.5f - float(box.height) + round, 0.0f});
+        return std::clamp(round + 0.5f - std::hypot(right, down), 0.0f, 1.0f);
+    }
+
     template <typename Colour>
     void paint(const Box& at, float round, float cover, Colour colour) {
         for (int y = std::max(0, -at.y); y < at.height && at.y + y < height_; ++y)
             for (int x = std::max(0, -at.x); x < at.width && at.x + x < width_; ++x) {
-                const float right = std::max({round - float(x) - 0.5f, float(x) + 0.5f - float(at.width) + round, 0.0f});
-                const float down = std::max({round - float(y) - 0.5f, float(y) + 0.5f - float(at.height) + round, 0.0f});
-                const float part = round > 0 ? cover * std::clamp(round + 0.5f - std::hypot(right, down), 0.0f, 1.0f) : cover;
+                const float part = cover * inside(at, x, y, round);
                 uint32_t& pixel = pixels_[size_t(at.y + y) * width_ + at.x + x];
                 pixel = part >= 1 ? colour(x, y) : blend(pixel, colour(x, y), part);
             }

@@ -1,13 +1,14 @@
-// The pages of the app on the phone: what they hold, where the player is, and what a press does. No Windows or game code
-// here (tests/phone_pages_test.cpp).
+// The app on the phone: what its pages say, and what choosing something on them does. The pages themselves are the game's kind
+// (layouts/phone_app.py), and the game moves the focus and goes from one to another. No Windows or game code here
+// (tests/phone_pages_test.cpp).
 #pragma once
 #include <algorithm>
-#include <array>
 #include <cstdint>
 #include <cstdlib>
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 #include "ticks.h"
@@ -68,8 +69,7 @@ inline std::string length(int seconds) {
     return (hours ? std::to_string(hours) + ":" + two(minutes) : std::to_string(minutes)) + ":" + two(seconds % 60);
 }
 
-enum class Press { Up, Down, Left, Right, Select, Back };
-enum class Act { None, List, Watch, Cast, Skip, Off, JumpBack, PauseOrPlay, JumpOn, Louder, Quieter, Code, Close };
+enum class Act { None, List, Cast, Off, JumpBack, PauseOrPlay, JumpOn, Louder, Quieter, Code };
 
 struct Choice {
     Act act = Act::None;
@@ -79,60 +79,47 @@ struct Choice {
 
 struct Casting {
     std::string video, title, channel;
-    int seconds = 0, position = 0, volume = 0;
+    int seconds = 0, position = 0;  // no seconds when it is live
     bool isPaused = false, isLoading = false;
     bool operator==(const Casting&) const = default;
 };
 
 struct Now {
+    bool hasHelper = false;
     std::vector<ticks::Channel> channels;
-    std::string watching;  // the address of the channel the TV is tuned to
-    std::string title;     // of what that channel shows
     std::optional<Casting> casting;
     AppLink app;
+    int volume = 0;
+    std::string problem;  // why the TV does not show what was chosen
 };
+
+// How many rows the pages have room for.
+struct Room {
+    size_t channels, videos;
+};
+
+// What the pages show, by the names they have in layouts/phone_app.py: the words of labels, and values.
+struct View {
+    std::map<std::string, std::string> words;
+    std::map<std::string, bool> shown;
+    std::map<std::string, float> levels;
+};
+
+// The game reads a label once, so words that change have two: the value of this name tells which of them shows.
+constexpr const char* kSecond = "_B";
+inline std::string turnOf(std::string name) {
+    name += kSecond;
+    for (char& c : name) c = c >= 'A' && c <= 'Z' ? char(c + 32) : c;
+    return name;
+}
 
 class Pages {
 public:
-    enum class Kind { Channel, Everything, Video, Controls, Skip, Off, Link };
-    static constexpr std::array kButtons{Act::JumpBack, Act::PauseOrPlay, Act::JumpOn, Act::Off};
-    struct Row {
-        Kind kind;
-        std::string label, url;
-        int seconds = 0;
-        bool isOn = false;
-    };
-
-    bool inChannel() const { return !channel_.empty(); }
-    const std::string& channel() const { return channel_; }
-    const std::string& title() const { return title_; }
-    const std::vector<Row>& rows() const { return rows_; }
-    size_t selected() const { return selected_; }
-    size_t first() const { return first_; }
-    bool onLink() const { return linking_; }
-    const AppLink& app() const { return app_; }
-    bool isLoading() const { return inChannel() && !listings_.contains(channel_); }
-    std::string problem() const {
-        const auto found = listings_.find(channel_);
-        return found == listings_.end() ? "" : found->second.problem;
-    }
-
-    // The controls of what the phone casts are on top of the page they were opened from.
-    bool onControls() const { return controls_; }
-    const std::optional<Casting>& casting() const { return casting_; }
-    size_t button() const { return button_; }
-    bool isOnJump() const { return controls_ && (kButtons[button_] == Act::JumpBack || kButtons[button_] == Act::JumpOn); }
+    explicit Pages(Room room) : room_(room) {}
 
     void begin() {
         channel_.clear();
-        selected_ = channelRow_ = first_ = 0;
-        controls_ = linking_ = false;
-    }
-
-    void openControls() {
-        controls_ = true;
         linking_ = false;
-        button_ = 1;
     }
 
     void receive(Listing listing) {
@@ -140,116 +127,128 @@ public:
         listings_[channel] = std::move(listing);
     }
 
-    // SHOWN is how many rows fit on the page.
-    void update(const Now& now, size_t shown) {
-        casting_ = now.casting;
-        app_ = now.app;
-        controls_ = controls_ && casting_;
-        rows_.clear();
-        if (inChannel()) {
-            rows_.push_back({Kind::Everything, "Watch the channel", channel_, 0, false});
-            if (const auto found = listings_.find(channel_); found != listings_.end())
-                for (const Video& video : found->second.videos)
-                    rows_.push_back({Kind::Video, video.title, video.url, video.seconds, casting_ ? casting_->video == video.url : now.watching == channel_ && video.title == now.title});
-        } else {
-            for (const auto& channel : now.channels) rows_.push_back({Kind::Channel, channel.name, channel.url, 0, channel.url == now.watching});
-            if (casting_) {
-                rows_.push_back({Kind::Controls, "Casting controls", "", 0, false});
-                rows_.push_back({Kind::Off, "Stop casting", "", 0, false});
-            } else if (!now.watching.empty()) {
-                rows_.push_back({Kind::Skip, "Next video", "", 0, false});
-                rows_.push_back({Kind::Off, "Stop playing", "", 0, false});
-            }
-            if (!now.channels.empty()) rows_.push_back({Kind::Link, "Use your real phone", "", 0, !app_.phones.empty()});
-        }
-        selected_ = rows_.empty() ? 0 : std::min(selected_, rows_.size() - 1);
-        if (selected_ < first_) first_ = selected_;
-        if (selected_ >= first_ + shown) first_ = selected_ - shown + 1;
-        first_ = std::min(first_, rows_.size() > shown ? rows_.size() - shown : 0);
+    void update(Now now) { now_ = std::move(now); }
+
+    bool onLink() const { return linking_; }
+    const std::string& channel() const { return channel_; }
+
+    // The videos of the open channel that have a row.
+    std::vector<Video> videos() const {
+        const auto found = listings_.find(channel_);
+        if (found == listings_.end()) return {};
+        const auto& all = found->second.videos;
+        return {all.begin(), all.begin() + ptrdiff_t(std::min(all.size(), room_.videos))};
     }
 
-    Choice press(Press press) {
-        if (controls_) return pressOnControls(press);
-        if (linking_) {
-            linking_ = press != Press::Back;
-            return {};
-        }
-        if (press == Press::Back) {
-            if (!inChannel()) return {Act::Close, "", {}};
-            channel_.clear();
-            selected_ = channelRow_;
-            return {};
-        }
-        if (rows_.empty()) return {};
-        if (press == Press::Up) selected_ = (selected_ + rows_.size() - 1) % rows_.size();
-        if (press == Press::Down) selected_ = (selected_ + 1) % rows_.size();
-        if (press != Press::Select) return {};
-        const Row& row = rows_[selected_];
-        switch (row.kind) {
-            case Kind::Channel: return open(row);
-            case Kind::Everything: return {Act::Watch, row.url, {}};
-            case Kind::Video: return {Act::Cast, channel_, {row.url, row.label, row.seconds}};
-            case Kind::Controls: openControls(); return {};
-            case Kind::Skip: return {Act::Skip, "", {}};
-            case Kind::Off: return {Act::Off, "", {}};
-            case Kind::Link: linking_ = true; return {Act::Code, "", {}};
-        }
+    // Those that have a row.
+    std::vector<ticks::Channel> channels() const {
+        return {now_.channels.begin(), now_.channels.begin() + ptrdiff_t(std::min(now_.channels.size(), room_.channels))};
+    }
+
+    // WORD is what the chosen part of a page tells.
+    Choice choose(std::string_view word) {
+        static const std::map<std::string_view, Act> kButtons{{"MAIN", Act::PauseOrPlay}, {"JUMP_BACK", Act::JumpBack}, {"JUMP_ON", Act::JumpOn}, {"STOP", Act::Off}, {"QUIETER", Act::Quieter}, {"LOUDER", Act::Louder}};
+        if (const auto button = kButtons.find(word); button != kButtons.end()) return {linking_ || !now_.casting ? Act::None : button->second, "", {}};
+        linking_ = word == "LINK";
+        if (linking_) return {Act::Code, "", {}};
+        if (const auto row = rowOf(word, "CHANNEL_"); row && *row < channels().size()) return open(channels()[*row].url);
+        if (const auto row = rowOf(word, "VIDEO_"); row && *row < videos().size()) return {Act::Cast, channel_, videos()[*row]};
         return {};
+    }
+
+    View view() const {
+        View view;
+        showChannels(view);
+        showVideos(view);
+        showPlayer(view);
+        showLink(view);
+        return view;
     }
 
 private:
-    static bool isOnPlex(const std::string& url) { return url.starts_with("plex "); }
+    static std::optional<size_t> rowOf(std::string_view word, std::string_view kind) {
+        if (!word.starts_with(kind)) return {};
+        return size_t(std::atoi(std::string(word.substr(kind.size())).c_str()));
+    }
 
-    Choice pressOnControls(Press press) {
-        switch (press) {
-            case Press::Up: return {Act::Louder, "", {}};
-            case Press::Down: return {Act::Quieter, "", {}};
-            case Press::Left: button_ -= button_ > 0; break;
-            case Press::Right: button_ += button_ + 1 < kButtons.size(); break;
-            case Press::Select: return {kButtons[button_], "", {}};
-            case Press::Back: controls_ = false; break;
+    // The videos are asked for again each time: there may be new ones. The old list shows until the answer comes.
+    Choice open(const std::string& url) {
+        channel_ = url;
+        if (const auto found = listings_.find(url); found != listings_.end() && !found->second.problem.empty()) listings_.erase(found);
+        return {Act::List, url, {}};
+    }
+
+    std::string nameOf(const std::string& url) const {
+        const auto found = std::ranges::find(now_.channels, url, &ticks::Channel::url);
+        return found == now_.channels.end() ? "" : found->name;
+    }
+
+    void showChannels(View& view) const {
+        const auto list = channels();
+        for (size_t i = 0; i < room_.channels; ++i) {
+            const std::string row = std::to_string(i);
+            view.shown["channel" + row] = i < list.size();
+            if (i < list.size()) view.words["CHANNEL_" + row] = list[i].name;
         }
-        return {};
+        view.shown["ready"] = now_.hasHelper;
+        view.shown["noted"] = list.empty();
+        view.words["NOTE"] = now_.hasHelper ? "No channels yet. Add one in the TV menu." : "The TV helper is not running";
+        view.words["NOW"] = now_.casting ? now_.casting->title : "Ready to cast";
+        view.words["NOW_DETAIL"] = !now_.casting ? "Choose a channel" : now_.casting->isPaused ? "Paused on TV" : "Casting to TV";
+        view.words["LINK"] = "Use your real phone";
+        view.words["LINK_DETAIL"] = now_.app.phones.empty() ? "With the YouTube app" : "Linked: " + now_.app.phones;
     }
 
-    // A Plex channel is only for tuning in to. The videos of a YouTube channel are asked for again each time: there may be
-    // new ones. The old list shows until the answer comes.
-    Choice open(const Row& row) {
-        if (isOnPlex(row.url)) return {Act::Watch, row.url, {}};
-        channel_ = row.url;
-        title_ = row.label;
-        channelRow_ = selected_;
-        selected_ = first_ = 0;
-        if (const auto found = listings_.find(channel_); found != listings_.end() && !found->second.problem.empty()) listings_.erase(found);
-        return {Act::List, channel_, {}};
+    void showVideos(View& view) const {
+        const auto found = listings_.find(channel_);
+        const auto list = videos();
+        for (size_t i = 0; i < room_.videos; ++i) {
+            const std::string row = std::to_string(i);
+            view.shown["video" + row] = i < list.size();
+            view.shown["video" + row + "on"] = i < list.size() && now_.casting && now_.casting->video == list[i].url;
+            if (i >= list.size()) continue;
+            view.words["VIDEO_" + row] = list[i].title;
+            view.words["VIDEO_" + row + "_DETAIL"] = list[i].seconds ? length(list[i].seconds) : "LIVE";
+        }
+        const std::string problem = found == listings_.end() ? "Loading..." : found->second.problem;
+        view.shown["notedvideos"] = !problem.empty();
+        view.words["NOTE_VIDEOS"] = problem;
+        view.words["HEADING"] = nameOf(channel_);
+        view.words["ON_TV"] = "ON TV";
     }
 
+    void showPlayer(View& view) const {
+        const bool isCasting = now_.casting.has_value();
+        view.shown["player"] = !linking_;
+        view.shown["casting"] = isCasting;
+        view.shown["timed"] = isCasting && now_.casting->seconds;
+        view.words["NOW_HEADING"] = linking_ ? "Your real phone" : isCasting ? "Casting to TV" : "Ready to cast";
+        view.words["NOW_TITLE"] = isCasting ? now_.casting->title : now_.problem.empty() ? "Choose a video to cast it to the TV near you." : now_.problem;
+        view.words["NOW_CHANNEL"] = isCasting ? now_.casting->channel : "";
+        view.words["VOLUME"] = "TV volume " + std::to_string(now_.volume) + "%";
+        view.levels["volume"] = float(now_.volume) / 100;
+        if (!isCasting) return;
+        const Casting& on = *now_.casting;
+        view.words["NOW_POSITION"] = on.isLoading ? "Loading..." : on.seconds ? length(on.position) : "LIVE";
+        view.words["NOW_LENGTH"] = length(on.seconds);
+        view.levels["position"] = on.seconds ? std::clamp(float(on.position) / float(on.seconds), 0.0f, 1.0f) : 0.0f;
+    }
+
+    void showLink(View& view) const {
+        const AppLink& app = now_.app;
+        view.shown["linking"] = linking_;
+        view.words["LINK_WHAT"] = "Cast to this TV from the YouTube app on your real phone";
+        view.words["LINK_HOW"] = "In the app: the cast icon, then \"Link with TV code\"";
+        view.words["CODE"] = !app.problem.empty() ? app.problem : app.code.empty() ? "Asking YouTube..." : grouped(app.code);
+        view.words["LINK_GOOD"] = "The code is good for five minutes. The app remembers this TV after that.";
+        view.words["LINKED"] = app.phones.empty() ? " " : "Linked now: " + app.phones;
+    }
+
+    const Room room_;
+    Now now_;
     std::map<std::string, Listing> listings_;
-    std::vector<Row> rows_;
-    std::string channel_, title_;
-    size_t selected_ = 0, channelRow_ = 0, first_ = 0, button_ = 1;
-    std::optional<Casting> casting_;
-    AppLink app_;
-    bool controls_ = false, linking_ = false;
-};
-
-// Presses from what is held down: at once, and again and again while it stays down.
-class Repeater {
-public:
-    static constexpr uint64_t kFirstMs = 400, kNextMs = 90;
-
-    bool press(bool isDown, uint64_t now, bool repeats) {
-        if (!isDown) {
-            at_ = 0;
-            return false;
-        }
-        if (at_ && (!repeats || now < at_)) return false;
-        at_ = now + (at_ ? kNextMs : kFirstMs);
-        return true;
-    }
-
-private:
-    uint64_t at_ = 0;
+    std::string channel_;
+    bool linking_ = false;
 };
 
 }  // namespace phone

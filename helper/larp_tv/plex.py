@@ -14,7 +14,7 @@ from urllib.request import Request, urlopen
 from .channels import Source, plex_wish
 from .stream import Cancelled, Input, Item, LookupFailed, Stream
 
-ANSWER_SECONDS = 15
+ANSWER_SECONDS = 45  # the first question can wake sleeping disks
 WIDEST = 1920
 GOOD = 7  # out of 10
 HDR = {"smpte2084", "arib-std-b67"}

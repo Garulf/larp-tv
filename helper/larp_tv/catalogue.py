@@ -10,9 +10,9 @@ from .stream import Item, LookupFailed
 from .youtube import YouTube
 
 LISTED_SECONDS = 600
-PICTURE_WIDTH, PICTURE_HEIGHT = 192, 108
+PICTURE_WIDTH, PICTURE_HEIGHT = 384, 216
 PICTURE_BYTES = PICTURE_WIDTH * PICTURE_HEIGHT * 4
-MOST_PICTURES = 400  # 33 MB
+MOST_PICTURES = 200  # 66 MB
 SHRINK_SECONDS = 15
 FILL = f"scale={PICTURE_WIDTH}:{PICTURE_HEIGHT}:force_original_aspect_ratio=increase,crop={PICTURE_WIDTH}:{PICTURE_HEIGHT}"
 
@@ -30,8 +30,6 @@ class Catalogue:
         made, items = self._listings.get(source.url, (0.0, []))
         if items and time.time() - made < LISTED_SECONDS:
             return items
-        if source.kind == "video":
-            return []
         items = (plex if source.kind == "plex" else youtube).items(source)
         self._listings[source.url] = time.time(), items
         self._items.update((item.url, item) for item in items)

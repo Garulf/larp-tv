@@ -146,7 +146,15 @@ bool receive(Queue& queue, Read read, Text text) {
 
 struct Channel {
     std::string url, name;
+
+    // The TVs have these channels. YouTube's are on the phone, to cast from.
+    bool isForTv() const { return url.starts_with("plex "); }
 };
+
+inline std::vector<Channel> only(bool forTv, std::vector<Channel> channels) {
+    std::erase_if(channels, [&](const Channel& channel) { return channel.isForTv() != forTv; });
+    return channels;
+}
 
 inline std::vector<Channel> parseChannels(const std::string& text) {
     std::vector<Channel> channels;

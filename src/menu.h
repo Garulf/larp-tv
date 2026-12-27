@@ -40,11 +40,9 @@ public:
         rows_.clear();
         for (const auto& channel : model.channels)
             rows_.push_back({Act::Watch, channel.name, channel.url == model.watching ? "on" : "", channel.url});
-        rows_.push_back({Act::Add, "Add a YouTube channel", "", ""});
-        if (!model.watching.empty()) {
-            rows_.push_back({Act::Skip, "Next video", "", ""});
-            rows_.push_back({Act::Off, "Stop playing", "", ""});
-        }
+        rows_.push_back({Act::Add, "Add a channel", "", ""});
+        if (std::ranges::find(model.channels, model.watching, &ticks::Channel::url) != model.channels.end()) rows_.push_back({Act::Skip, "Next episode or film", "", ""});
+        if (!model.watching.empty()) rows_.push_back({Act::Off, "Stop playing", "", ""});
         rows_.push_back({Act::Louder, "Volume", "< " + std::to_string(model.volume) + "% >", ""});
         rows_.push_back({Act::Brighter, "Brightness", "< " + std::to_string(model.brightness) + " >", ""});
         rows_.push_back({Act::Place, "Place a TV where I'm looking", "", ""});

@@ -3,7 +3,7 @@
 {% block header %}
 # larp-tv
 
-Watch YouTube channels, and shows and films from your Plex server, on the TVs in the game. A mod for larp, made with ViceHook.
+Cast YouTube from the phone in the game to its TVs, and get channels with the shows and films of your Plex server on them. A mod for larp, made with ViceHook.
 {% endblock %}
 
 {% block install %}
@@ -24,29 +24,21 @@ This copies `larp-tv.asi` into `mods` and starts the helper as the user service 
 
 ### With the TV's own remote
 
-Switch a TV on as usual and change channels. After the game's last channel come your own channels, then the game's first channel again. The prompt shows the name of the channel, the volume buttons work, and turning the TV off turns them off.
+Switch a TV on as usual and change channels. After the game's last channel come your Plex channels, then the game's first channel again. The prompt shows the name of the channel, the volume buttons work, and turning the TV off turns them off. While a video is cast to the TV, the prompt says "YouTube", and changing channel ends the cast.
 
 ### With the phone
 
-Open the phone and choose the red TV icon. It lists your channels. Choose a YouTube channel to see its 30 latest videos, and choose a video to cast it to the TV nearest to you. "Watch the channel" tunes the TV to what the channel is showing now. A Plex channel has no list: choosing it tunes the TV to it.
+Open the phone and choose YouTube, the tile with the red TV. The app has the YouTube channels of your list. Choose a channel to see what is live and its latest videos, 24 in all, and choose one to cast it to the TV nearest to you, up to 10 m away. The app works like the phone's own ones: the same keys move, select and go back.
 
-While a video is cast, the phone is its remote control:
+While a video is cast, the first row of the app opens its controls: back 10 seconds, pause or play, forward 10 seconds, stop, and the TV's volume. What is live can't be wound. The video plays on when you go back or put the phone away.
 
-| On the phone | |
-| --- | --- |
-| Left and right, then select | Back 10 seconds, pause or play, forward 10 seconds, stop casting. Hold select to go further back or forward. |
-| Up and down | The volume. |
-| Back | Your channels again. The video plays on, also with the phone put away. "Casting controls", below the channels, brings the controls back, and so does opening the app again. |
-
-When the video ends or you stop it, the TV goes back to the channel it was on, or off if it was off. Changing channel with the TV's own remote ends the cast too. If the TV was off before the cast, its channel buttons stay among the YouTube and Plex channels.
-
-The bar at the bottom shows what is on the TV, or tells you that no TV is within 10 m.
+When the video ends or you stop it, the TV goes back to the channel it was on, or off if it was off.
 
 ### With the YouTube app on your real phone
 
 The TV in the game is a TV to YouTube's own app too. To link your phone, once:
 
-1. In the game, open the red TV icon on the phone and choose "Use your real phone", the last row. It shows a code.
+1. In the game, open YouTube on the phone and choose "Use your real phone", the last row. It shows a code.
 2. In the YouTube app on your real phone, touch the cast icon, choose "Add a device" (some versions say "Link with TV code"), and type the code. A code is good for five minutes, and the game shows a new one in time.
 
 From then on the app knows the TV as "Vice City TV". It is there while the game runs. A video you cast plays on the TV nearest to the player, up to 30 m away. The app's queue, previous and next, pause, seek, stop and volume all work, and so do the controls on the phone in the game. When the queue ends, the TV goes back to the channel it was on. With no TV near, the video doesn't play.
@@ -63,22 +55,20 @@ The helper has options for this, to add to `ExecStart` of the `larp-tv` service:
 
 ### With the TV menu
 
-The menu is where you add and remove channels. It also works on TVs without a remote, and on TVs you place yourself.
+The menu is where you add channels. It also works on TVs without a remote, and on TVs you place yourself.
 
-Press **Page Up** in the game, or RB + d-pad left on a pad, to open the TV menu.
+Press **Page Up** in the game, or RB + d-pad left on a pad while you are on foot, to open the TV menu.
 
 | In the menu | |
 | --- | --- |
 | Enter or A on a channel | Watch it on the TV near you. With no TV within 10 m, one is placed where you look. |
-| Add a YouTube channel | Type a `@handle`, or paste the link of a channel, playlist or video, and press Enter. A Plex channel can be typed here too, such as `plex show: Seinfeld`. |
-| Delete or X on a channel | Take it off the list. |
-| Next video | Skip to the next upload, episode or film. |
+| Add a channel | For the phone, type a `@handle`, or paste the link of a YouTube channel, playlist or video, and press Enter. For the TVs, type a Plex channel such as `plex show: Seinfeld`. |
+| Delete or X on a channel | Take it off the list. To take a YouTube channel off the phone, delete its line in the channel list below. |
+| Next episode or film | Skip what is on. |
 | Volume | Left and right. The game carries the sound through the rooms like that of its own channels. On a TV with a remote, the remote's volume comes on top. |
 | Brightness | 1 to 8. The game lights the screen like any surface, so turn it up for a dark room. The game's own TVs shine by themselves, and 3 looks like the game's own channels there. |
 | Place a TV where I'm looking | Puts a TV there. It is still there in your next session. |
 | Take this TV away | Only for a TV you placed. |
-
-A channel that is live shows its live stream. Any other channel plays its latest uploads in turn. It keeps its own clock, so when you flip away and come back it has moved on.
 
 While a channel loads, a ring turns on a black screen. When the video starts, YouTube's player shows for a few seconds: title, progress bar and buttons. It is only to look at. It needs an ffmpeg with libass, which most builds have; without it the video plays without a player.
 
@@ -86,7 +76,7 @@ Only one TV plays at a time. It turns off when you are more than 60 m away.
 
 ### Channel list
 
-`~/.config/larp-tv/channels.txt` has one channel a line, and the game reads it again each time the menu opens:
+`~/.config/larp-tv/channels.txt` has one channel a line. YouTube's are on the phone and Plex's on the TVs. The game reads the list again each time the menu or the app opens:
 
 ```
 Lofi Girl = @LofiGirl
@@ -131,9 +121,9 @@ The helper asks yt-dlp or your Plex server what a channel shows, has ffmpeg turn
 
 For YouTube's app the helper is a "lounge screen", which is what YouTube calls a TV that a phone can control. YouTube passes on what the app says, the helper tells the plugin what to play, and the plugin reports how far it is. `helper/larp_tv/lounge.py` follows what [yt-cast-receiver](https://github.com/patrickkfkan/yt-cast-receiver) found out.
 
-The phone's screen is lent to it in the same way as a movie to a TV, so the app is a picture that the plugin draws and lends the phone. The game's own phone stays open underneath and gets no presses while the app is open. The icon takes the place of a grey stock icon of the game's.
+The app on the phone is made of the game's own parts. The game reads the layout of each of its screens from a file; the plugin hands it other layouts in place of three test screens that the game never opens, and adds what the home screen needs to open them. So the game itself moves the focus, scrolls and goes back. `layouts/phone_app.py` describes the pages, and the plugin fills in the words, pictures and values and does what is chosen. No file of the game changes.
 
-The game's script for the TV never learns about YouTube. It stays on the channel it was on, in silence, and doesn't get the button presses that move among YouTube channels.
+The game's script for the TV never learns about any of this. It stays on the channel it was on, in silence, and doesn't get the button presses that move among yours.
 
 ## Development
 

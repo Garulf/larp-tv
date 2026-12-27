@@ -16,8 +16,12 @@ class Cancelled(Exception):
 class Item:
     url: str
     title: str
-    duration: float
+    duration: float  # 0 when it is live
     picture: str = ""  # the address of its preview picture
+
+    @property
+    def is_live(self) -> bool:
+        return not self.duration
 
 
 @dataclass(frozen=True)

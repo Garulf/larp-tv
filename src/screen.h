@@ -10,28 +10,26 @@ struct Shown {
 };
 
 // A TV that the game plays a movie on is not drawn with the textures of its material. Each frame the game lends it the
-// movie's picture; this lends ours instead. The phone in the player's hand gets its screen in the same way. The game never
-// frees what is lent.
+// movie's picture; this lends ours instead. The game never frees what
+// is lent.
 class MovieSwap {
 public:
-    enum Place { Tv, Phone, PlaceCount };
-
     static bool install(HMODULE module) {
         static constexpr uint8_t kStart[] = {0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48};
         return hookInstall(module, reinterpret_cast<void*>(game::at(0x423C20)), reinterpret_cast<void*>(onLend),
                            reinterpret_cast<void**>(&theirLend_), kStart, sizeof kStart);
     }
-    static void show(uintptr_t entity, Shown shown, Place place) {
+    static void show(uintptr_t entity, Shown shown) {
         uintptr_t borrower = 0;
         {
             const TableHeld held;
             borrower = borrowerOf(entity);
         }
         std::lock_guard lock(mutex_);
-        borrowers_[place] = borrower;
-        shown_[place] = shown;
+        borrower_ = borrower;
+        shown_ = shown;
     }
-    static void stop(Place place) { borrowers_[place] = 0; }
+    static void stop() { borrower_ = 0; }
     static bool playsMovie(uintptr_t entity) {
         const TableHeld held;
         const uintptr_t borrower = borrowerOf(entity);
@@ -60,19 +58,18 @@ private:
 
     static void onLend(uint64_t key, uintptr_t borrower) {
         theirLend_(key, borrower);
-        const auto place = borrower == borrowers_[Tv] ? Tv : borrower == borrowers_[Phone] ? Phone : PlaceCount;
-        if (place == PlaceCount || !borrower) return;
+        if (!borrower || borrower != borrower_) return;
         std::lock_guard lock(mutex_);
         auto& image = *reinterpret_cast<uintptr_t*>(borrower + kLentImage);
         if (!image) return;
-        image = shown_[place].image;
-        *reinterpret_cast<uintptr_t*>(borrower + kLentView) = shown_[place].view;
+        image = shown_.image;
+        *reinterpret_cast<uintptr_t*>(borrower + kLentView) = shown_.view;
     }
 
     static inline void (*theirLend_)(uint64_t, uintptr_t);
     static inline std::mutex mutex_;
-    static inline std::atomic<uintptr_t> borrowers_[PlaceCount] = {};
-    static inline Shown shown_[PlaceCount];
+    static inline std::atomic<uintptr_t> borrower_ = 0;
+    static inline Shown shown_;
 };
 
 class Picture {
@@ -151,7 +148,7 @@ public:
 
     void show(Shown shown) const {
         for (const Saved& s : saved_) set(s.slot, shown.view, 0);
-        MovieSwap::show(tv_.entity, shown, MovieSwap::Tv);
+        MovieSwap::show(tv_.entity, shown);
     }
 
     void restore() const {
@@ -159,7 +156,7 @@ public:
     }
 
     void detach() {
-        MovieSwap::stop(MovieSwap::Tv);
+        MovieSwap::stop();
         if (alive()) restore();
         for (const Saved& s : saved_)
             if (s.streaming)

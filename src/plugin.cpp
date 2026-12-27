@@ -1,4 +1,4 @@
-// YouTube channels on the game's TVs. The helper (helper/larp_tv) fetches them; this shows and plays what it sends.
+// Plex channels on the game's TVs, and YouTube videos cast to them. The helper (helper/larp_tv) fetches them; this shows and plays what it sends.
 #include "band.h"
 #include "carrier.h"
 #include "cast.h"
@@ -7,6 +7,7 @@
 #include <xinput.h>
 #include <utility>
 #include "keyboard.h"
+#include "layouts.h"
 #include "menu.h"
 #include "phone.h"
 #include "placed.h"
@@ -40,7 +41,7 @@ public:
           brightness_(std::clamp(configGetInt("", "brightness", 3), Glow::kLeast, Glow::kMost)),
           link_(queue_, uint16_t(configGetInt("", "port", 47610))) {
         placed_.load();
-        if (!MovieSwap::install(module_) || !remote::theRemote.install(module_)) game::log("the game's own remote won't have YouTube");
+        if (!MovieSwap::install(module_) || !remote::theRemote.install(module_)) game::log("the game's own remote won't have your channels");
         if (!voice::Voice::install(module_)) game::log("no sound: the game's movies are not as expected");
         inputClaim(module_, "larp-tv", &key_, 1, "TV menu");
         if (configGetBool("", "phone", TRUE) && !phone_.install(module_)) game::log("no app on the phone: ViceHook or the game differs");
@@ -67,7 +68,7 @@ public:
             menu_.update(model());
             menu_.draw();
             holdGamePad(module_, "larp-tv", XINPUT_GAMEPAD_X);
-        } else if (padOpens_ && keyIsDown(VK_GAMEPAD_RIGHT_SHOULDER)) {
+        } else if (padMayOpen()) {
             holdGamePad(module_, "larp-tv", XINPUT_GAMEPAD_DPAD_LEFT);
         }
     }
@@ -76,7 +77,6 @@ public:
     void rest() {
         pressed.clear();
         keyboard_.take();
-        phone_.leave();
         if (!menu_.isOpen()) giveInputBack();
     }
 
@@ -91,7 +91,6 @@ public:
 
     // Puts the game back as it was, without waiting: ViceHook is about to unload the plugin.
     void leave() {
-        phone_.leave();
         if (watching()) turnOff();
         placed_.takeAll();
     }
@@ -113,11 +112,14 @@ private:
 
     MenuModel model() const {
         std::string status = link_.connected() ? link_.status() : "The TV helper is not running";
-        return {link_.channels(), url_, std::move(status), tvNear_, tvNear_ && placed_.isOneOfOurs(tv_.position), volume_, brightness_};
+        return {ticks::only(true, link_.channels()), url_, std::move(status), tvNear_, tvNear_ && placed_.isOneOfOurs(tv_.position), volume_, brightness_};
     }
 
+    // In a vehicle these buttons are the radio's.
+    bool padMayOpen() const { return padOpens_ && keyIsDown(VK_GAMEPAD_RIGHT_SHOULDER) && PED::IS_PED_ON_FOOT(PLAYER::PLAYER_PED_ID()); }
+
     void press(const Key& key) {
-        const bool padCombo = padOpens_ && key.code == VK_GAMEPAD_DPAD_LEFT && keyIsDown(VK_GAMEPAD_RIGHT_SHOULDER);
+        const bool padCombo = key.code == VK_GAMEPAD_DPAD_LEFT && padMayOpen();
         if (key.code == DWORD(key_) || padCombo) return menu_.isOpen() ? closeSoon() : openMenu();
         if (!menu_.isOpen() || closing_ || !inputOwnerIsTop(owner_)) return;
         if (key.ctrl) return key.code == 'V' ? pressInMenu({key.code, clipboard()}) : void();
@@ -217,12 +219,12 @@ private:
         const bool isOff = off && game::distance(*off, tv_.position) < kSameTv;
         if (watching() && (isOff || (asked && asked->empty()))) turnOff();
         Vector3 at;
-        if (asked && !asked->empty() && (isSwitchedOn() || remote.whereIsTv(at))) {
+        if (asked && !asked->empty() && *asked != url_ && (isSwitchedOn() || remote.whereIsTv(at))) {
             if (watching() && !isSwitchedOn()) turnOff();
             if (watching() || world::nearestTv(at, kSameTv, tv_)) tuneHere(*asked);
         }
-        auto channels = link_.connected() ? link_.channels() : std::vector<ticks::Channel>{};
-        if (isFromApp()) channels.push_back({url_, "YouTube"});
+        auto channels = ticks::only(true, listed());
+        if (cast_.isOn()) channels.push_back({url_, "YouTube"});
         remote.update(std::move(channels), isSwitchedOn() ? url_ : "");
     }
     // The game has the TV on, so its remote works on what we show there.
@@ -271,14 +273,21 @@ private:
         if (phone_.wasOpened()) {
             link_.say("list");
             phoneNotice_ = watching() || isTvNear() ? "" : kNoTv;
-            if (cast_.isOn()) phone_.openControls();
         }
-        const phone::Choice choice = phone_.frame({phoneNow(), phoneFoot()});
+        const phone::Now now = phoneNow();
+        for (const phone::Choice& choice : phone_.frame(now)) obeyPhone(choice);
+        if (const uint64_t time = GetTickCount64(); phone_.showsCode() && time >= asksCode_) {
+            asksCode_ = time + kCodeMs;
+            link_.say("code");
+        }
+        if (const std::string videos = phone_.wantedPreviews(now); !videos.empty()) link_.say("pictures" + videos);
+    }
+
+    void obeyPhone(const phone::Choice& choice) {
         if (choice.act != phone::Act::None) phoneNotice_.clear();
         switch (choice.act) {
-            case phone::Act::None: case phone::Act::Close: break;
+            case phone::Act::None: break;
             case phone::Act::List: link_.say("videos " + choice.channel); break;
-            case phone::Act::Watch: if (takeNearestTv()) tuneHere(choice.channel); break;
             case phone::Act::Cast: castFromPhone(choice); break;
             case phone::Act::JumpBack: jump(-cast::Cast::kJump); break;
             case phone::Act::JumpOn: jump(cast::Cast::kJump); break;
@@ -286,34 +295,22 @@ private:
             case phone::Act::Code: asksCode_ = 0; break;
             case phone::Act::Quieter: setVolume(volume_ - 5); break;
             case phone::Act::Louder: setVolume(volume_ + 5); break;
-            case phone::Act::Skip: link_.say("next " + std::to_string(generation_)); break;
             case phone::Act::Off: stopPlaying(); break;
         }
-        if (const uint64_t now = GetTickCount64(); phone_.showsCode() && now >= asksCode_) {
-            asksCode_ = now + kCodeMs;
-            link_.say("code");
-        }
-        if (const std::string videos = phone_.wantedPreviews(); !videos.empty()) link_.say("pictures" + videos);
     }
+
+    std::vector<ticks::Channel> listed() const { return link_.connected() ? link_.channels() : std::vector<ticks::Channel>{}; }
+
     phone::Now phoneNow() const {
-        phone::Now now{link_.channels(), url_, link_.status(), {}, link_.appLink()};
+        phone::Now now{link_.connected(), ticks::only(false, listed()), {}, link_.appLink(), volume_, phoneNotice_};
         if (!cast_.isOn()) return now;
         const cast::Video& video = cast_.video();
-        now.watching.clear();
-        now.casting = {video.url, video.title, video.by, video.seconds, int(cast_.position()), volume_, cast_.isPaused(), cast_.isLoading()};
+        now.casting = {video.url, video.title, video.by, video.seconds, int(cast_.position()), cast_.isPaused(), cast_.isLoading()};
         return now;
     }
     static std::string nameOf(const std::vector<ticks::Channel>& channels, const std::string& url) {
         const auto found = std::ranges::find(channels, url, &ticks::Channel::url);
         return found == channels.end() ? "" : found->name;
-    }
-    phone::Foot phoneFoot() const {
-        if (!link_.connected()) return {"TV", "The TV helper is not running"};
-        if (!phoneNotice_.empty()) return {"TV", phoneNotice_};
-        if (cast_.isOn()) return {cast_.isPaused() ? "PAUSED ON TV" : "CASTING TO TV", cast_.video().title};
-        const std::string status = link_.status();
-        if (watching()) return {"NOW ON TV", status};
-        return {"TV", status.empty() ? "Choose something to watch" : status};
     }
     bool isTvNear() const {
         game::Object tv;
@@ -335,7 +332,7 @@ private:
 
     void castFromPhone(const phone::Choice& choice) {
         const phone::Video& video = choice.video;
-        if (takeNearestTv() && castHere({choice.channel, video.url, video.title, nameOf(link_.channels(), choice.channel), video.seconds})) phone_.openControls();
+        if (takeNearestTv()) castHere({choice.channel, video.url, video.title, nameOf(link_.channels(), choice.channel), video.seconds});
     }
 
     bool castHere(cast::Video video, double seconds = 0) {
@@ -601,6 +598,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
         module_ = module;
         unloadHandlerRegister(module, onUnload);
         scriptRegister(module, scriptMain);
+        if (!Layouts::install(module)) game::log("no app on the phone: the game's code differs");
     }
     if (reason == DLL_PROCESS_DETACH) scriptUnregister(module);
     return TRUE;

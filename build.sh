@@ -11,6 +11,7 @@ name=larp-tv flags=() source=src/plugin.cpp
 [ "${1:-}" != --stand ] || { name=larp-tv-stand; flags=(-Isrc); source=harness/remote/stand.cpp; }
 [ "${1:-}" != --sound-probe ] || { name=larp-tv-sound-probe; flags=(-Isrc); source=harness/remote/sound_probe.cpp; }
 [ "${1:-}" != --keylog ] || { name=larp-tv-keylog; flags=(-DTV_KEYLOG); }
+python3 layouts/phone_app.py build/phone_screens.h
 x86_64-w64-mingw32-g++-posix -std=c++20 -O2 -shared -static -s -Wall -Wextra -Wno-unused-function -Wno-attributes -Wno-format \
   -DNOMINMAX -DWIN32_LEAN_AND_MEAN -D_WIN32_WINNT=0x0A00 "${flags[@]}" -isystem sdk -o "build/$name.asi" "$source" \
   sdk/ViceHook.lib -lws2_32 -lwinmm -lgdi32

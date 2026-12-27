@@ -1,4 +1,4 @@
-// Plays the YouTube sound as the sound of one of the game's movies. The game does the rest, as for its own channels:
+// Plays our sound as the sound of one of the game's movies. The game does the rest, as for its own channels:
 // distance, direction, walls, rooms, the remote's volume and the player's sound settings.
 //
 // The game's video library (Bink) hands each movie's sound over in blocks, which the game keeps in a ring until its sound

@@ -3,6 +3,7 @@
 import json
 import subprocess
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from urllib.request import urlopen
 
 from .channels import Source
@@ -51,15 +52,20 @@ class YouTube:
         return read_stream(self._ask("-f", FORMAT, "-S", "vcodec:h264", url))
 
     def items(self, source: Source) -> list[Item]:
+        """What is live comes first."""
+        if source.kind == "video":
+            return read_items({"entries": [self._ask("--flat-playlist", "--ignore-no-formats-error", source.url)]})
         if source.kind == "playlist":
             return read_items(self._list(source.url))
-        for tab in ("videos", "streams"):
-            try:
-                if items := read_items(self._list(f"{source.url}/{tab}")):
-                    return items
-            except LookupFailed:
-                continue
-        return []
+        with ThreadPoolExecutor() as lookups:
+            videos, streams = lookups.map(self._tab, (f"{source.url}/videos", f"{source.url}/streams"))
+        return [item for item in streams if item.is_live] + (videos or [item for item in streams if not item.is_live])
+
+    def _tab(self, url: str) -> list[Item]:
+        try:
+            return read_items(self._list(url))
+        except LookupFailed:
+            return []
 
     def name(self, source: Source) -> str:
         """What YouTube calls it. Raises LookupFailed when it does not exist."""
@@ -122,11 +128,13 @@ def read_items(info: dict) -> list[Item]:
         Item(
             f"https://www.youtube.com/watch?v={entry['id']}",
             entry.get("title") or "",
-            float(entry["duration"]),
+            float(entry.get("duration") or 0),
             PICTURE.format(entry["id"]),
         )
         for entry in info.get("entries") or []
-        if entry and entry.get("duration")
+        if entry
+        and (entry.get("duration") or entry.get("live_status") == "is_live")
+        and entry.get("availability") in (None, "public", "unlisted")
     ]
 
 

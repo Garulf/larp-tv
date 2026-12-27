@@ -113,6 +113,10 @@ static void channelsAreRead() {
     const auto channels = parseChannels("u1\tOne\nbroken\nu2\tTwo words");
     CHECK(channels.size() == 2 && channels[0].url == "u1" && channels[1].name == "Two words");
     CHECK(parseChannels("").empty());
+
+    const std::vector<Channel> both{{"https://www.youtube.com/@a", "A"}, {"plex show: B", "B"}};
+    CHECK(only(true, both).size() == 1 && only(true, both)[0].name == "B");
+    CHECK(only(false, both).size() == 1 && only(false, both)[0].name == "A");
 }
 
 static void picturesGlow() {

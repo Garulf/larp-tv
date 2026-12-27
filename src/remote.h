@@ -1,8 +1,8 @@
-// The game's own TV remote. Its channel buttons go on from the game's channels to the YouTube ones and back, the game's
-// prompt names the YouTube channel that shows, and turning the TV off turns YouTube off.
+// The game's own TV remote. Its channel buttons go on from the game's channels to ours and back, the game's
+// prompt names our channel that shows, and turning the TV off turns ours off.
 //
-// The game's TV script never learns about YouTube: its movie goes on with our picture (screen.h) and sound (voice.h) in
-// place of its own, and the presses that move among YouTube channels don't reach it.
+// The game's TV script never learns about ours: its movie goes on with our picture (screen.h) and sound (voice.h) in
+// place of its own, and the presses that move among our channels don't reach it.
 #pragma once
 #include <algorithm>
 #include <cctype>
@@ -41,7 +41,7 @@ public:
         return installed_;
     }
 
-    // Each frame: the YouTube channels, and the address of the one on the remote's TV ("" for none).
+    // Each frame: our channels, and the address of the one on the remote's TV ("" for none).
     void update(std::vector<ticks::Channel> channels, const std::string& onTv) {
         if (!installed_) return;
         std::unique_lock lock(mutex_);
@@ -61,7 +61,7 @@ public:
         }
     }
 
-    // What the channel buttons asked for since the last call: a YouTube channel's address, or "" for the game's channels.
+    // What the channel buttons asked for since the last call: the address of one of ours, or "" for the game's channels.
     std::optional<std::string> asked() {
         std::lock_guard lock(mutex_);
         return std::exchange(asked_, std::nullopt);
@@ -126,8 +126,8 @@ private:
         return title.find("megamundo") != std::string::npos ? dial::Builtin::Between : dial::Builtin::Last;
     }
 
-    dial::Builtin gamesChannel(int youtube) const {
-        return youtube != dial::kBuiltin && movie_ == kNoMovie ? dial::Builtin::None : builtinOf(theirTitle_);
+    dial::Builtin gamesChannel(int ours) const {
+        return ours != dial::kBuiltin && movie_ == kNoMovie ? dial::Builtin::None : builtinOf(theirTitle_);
     }
 
     int shownIndex() const {
@@ -135,7 +135,7 @@ private:
         return shown_.empty() || found == channels_.end() ? dial::kBuiltin : int(found - channels_.begin());
     }
 
-    // "TV (Weazel)" with the YouTube channel's name in it; "" while the game's channel shows.
+    // "TV (Weazel)" with our channel's name in it; "" while the game's channel shows.
     std::string ownTitle() const {
         const int index = shownIndex();
         if (index == dial::kBuiltin) return "";
@@ -162,7 +162,7 @@ private:
         if (std::find(options_.begin(), options_.end(), handle) == options_.end()) return true;
         const int index = shownIndex();
         const dial::Step step = dial::turn(way, gamesChannel(index), index, int(channels_.size()));
-        if (step.youtube != index) asked_ = shown_ = step.youtube == dial::kBuiltin ? "" : channels_[step.youtube].url;
+        if (step.ours != index) asked_ = shown_ = step.ours == dial::kBuiltin ? "" : channels_[step.ours].url;
         return step.gameMoves;
     }
 

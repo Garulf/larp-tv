@@ -24,8 +24,26 @@ def test_falls_back_to_past_streams(youtube):
     assert [i.title for i in youtube({f"{BASE}/streams": entries})().items(parse_source(BASE))] == ["One"]
 
 
+def test_what_is_live_comes_first(youtube):
+    streams = [{"id": "live", "live_status": "is_live"}, {"id": "past", "live_status": "was_live", "duration": 9}]
+    answers = {f"{BASE}/streams": {"entries": streams}, f"{BASE}/videos": {"entries": [{"id": "video", "duration": 9}]}}
+    items = youtube(answers)().items(parse_source(BASE))
+    assert [(item.url.rpartition("=")[2], item.is_live) for item in items] == [("live", True), ("video", False)]
+
+
+def test_a_channel_of_one_video(youtube):
+    url = "https://www.youtube.com/watch?v=aaaaaaaaaaa"
+    items = youtube({url: {"id": "aaaaaaaaaaa", "title": "One", "duration": 9}})().items(parse_source(url))
+    assert [(item.url, item.title) for item in items] == [(url, "One")]
+
+
 def test_upcoming_videos_are_left_out():
     assert read_items({"entries": [None, {"id": "1", "title": "Soon", "duration": None}]}) == []
+
+
+def test_videos_for_members_only_are_left_out():
+    entries = [{"id": "1", "duration": 9, "availability": "subscriber_only"}, {"id": "2", "duration": 9, "availability": None}]
+    assert [item.url[-1] for item in read_items({"entries": entries})] == ["2"]
 
 
 def test_error_text_reaches_the_viewer(youtube):
