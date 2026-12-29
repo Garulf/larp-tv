@@ -32,7 +32,7 @@ systemd-run --user --quiet --collect --unit=larp-tv-test-helper --setenv=PATH="$
   python3 $([ -f "$test_dir/pattern.py" ] && echo "$test_dir/pattern.py" || echo "-m larp_tv") --port 47611 --channels "$test_dir/channels.txt" --tv-name "Vice City TV (demo)" --cast-icon 47720 --verbose
 until systemctl --user is-active -q larp-tv-test; do  # another run may take the lock first: then wait again
   say "waiting until the game is free"
-  while [ -e $lock ] || user_plays; do sleep 3; done
+  while [ -e $lock ] || [ -e /tmp/larp-perf-quiet ] || user_plays; do sleep 3; done
   say "starting"
   "$test_dir/play.sh"
   sleep 15
@@ -100,7 +100,7 @@ film() {
   say "filming"
 }
 limit=420 patience=120
-[ ! -f "$test_dir/live" ] || limit=1440 patience=900  # the first start of a new larp build makes its shaders first
+[ ! -f "$test_dir/live" ] || limit=${LIMIT:-1440} patience=900  # the first start of a new larp build makes its shaders first
 while systemctl --user is-active -q larp-tv-test; do
   film
   if follow_script; then say "stopped: script done"; break; fi

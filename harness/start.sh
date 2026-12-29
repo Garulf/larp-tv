@@ -9,6 +9,7 @@
 # BESIDE="larp-phone.asi" plays with that plugin of the player's own mods folder too.
 # EXTRA="build/larp-tv-neighbour.asi some/ViceHook.dll" puts files of yours into the test's mods folder, over those of the player.
 # SETTINGS="wild=0" adds lines to larp-tv.ini. AFTER="UNIT=INVOCATION ..." queues behind those runs.
+# COPY_ONLY=1 copies and starts nothing, for a unit that already waits in line.
 # Without a word it is the self-test. Every run is filmed to video.mkv.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -43,6 +44,7 @@ mkdir "$copy/helper" && cp -r helper/larp_tv "$copy/helper/"
 mkdir "$copy/harness" && cp harness/{act.sh,app_phone.py} "$copy/harness/"
 timeout 20 ssh -o BatchMode=yes albedo '! systemctl --user is-active -q larp-tv-queue && cd ~/Games/larp-tv && rm -rf helper larp-tv.ini timed.txt film live stand.asi pattern.py channel-list.txt beside extra'
 timeout 60 scp -qr -o BatchMode=yes "$copy/." albedo:Games/larp-tv/
+[ -z "${COPY_ONLY:-}" ] || { echo copied; exit 0; }
 timeout 20 ssh -o BatchMode=yes albedo 'bash -s' -- ${AFTER:-} <<'X'
 if [ $# = 0 ] && [ -e /tmp/victory-albedo.lock.d ]; then
   echo "busy, not started"; exit 1
