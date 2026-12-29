@@ -135,6 +135,10 @@ class Lounge:
             raise NoAnswer("YouTube can't be reached")
         self._ask("pairing/register_pairing_code", {**self._identity(), "pairing_code": code})
 
+    @property
+    def screen_id(self) -> str:
+        return self._screen.id if self._screen else ""
+
     def _identity(self) -> dict[str, str]:
         screen = self._screen
         return {
@@ -247,6 +251,7 @@ class Lounge:
     def _pass_on(self, name: str, content: dict) -> None:
         if name == "noop":
             return
+        log.debug("heard %s", name)
         try:
             self._heard(name, content)
         except (KeyError, ValueError, TypeError, AttributeError) as reason:
@@ -271,6 +276,7 @@ class Lounge:
                     (f"req{n}_{key}", str(value).lower() if isinstance(value, bool) else value) for key, value in content.items()
                 )
             self._said += len(messages)
+            log.debug("said %s", ", ".join(name for name, _ in messages))
             try:
                 self._ask(self._bind(deviceInfo=json.dumps(DEVICE), AID=self._last_heard), form)
             except (NoAnswer, OSError, HTTPException) as reason:

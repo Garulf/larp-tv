@@ -133,5 +133,20 @@ def test_the_tv_is_behind_the_cast_icon(lounges, tmp_path):
         status, headers, _ = ask("POST", "/apps/YouTube", "pairingCode=abc-1&theme=cl&dialLaunch=watch", **app)
         assert status == 201 and headers["Location"].endswith("/apps/YouTube/run")
         until(lambda: lounges.registered == [("abc-1", "screen1")])
+
+        # The app asks again and again, and takes the TV for gone when it hears "stopped".
+        def says_it_runs():
+            state = ask("GET", "/apps/YouTube", **app)[2]
+            return "<state>running</state>" in state and "<screenId>screen1</screenId>" in state and 'rel="run"' in state
+
+        assert says_it_runs()
+        phone_list = json.dumps([{"type": "REMOTE_CONTROL", "id": "p", "name": "Pixel"}])
+        lounges.to_tv.put(["loungeStatus", {"devices": phone_list}])
+        until(lambda: link.receiver.in_use)
+        link._expected_until = 0
+        assert says_it_runs()
+        lounges.to_tv.put(["loungeStatus", {"devices": "[]"}])
+        until(lambda: not link.receiver.in_use)
+        assert "<state>stopped</state>" in ask("GET", "/apps/YouTube", **app)[2]
     finally:
         link.stop()

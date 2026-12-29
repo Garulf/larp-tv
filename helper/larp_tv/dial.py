@@ -26,8 +26,15 @@ DEVICE = """<?xml version="1.0"?>
 """
 STATE = """<?xml version="1.0" encoding="UTF-8"?>
 <service xmlns="urn:dial-multiscreen-org:schemas:dial" dialVer="1.7"><name>YouTube</name>
-<options allowStop="false"/><state>stopped</state></service>
+<options allowStop="false"/><state>{state}</state>{running}</service>
 """
+# The app asks for this all the time while it is linked, and unlinks when it hears that YouTube has stopped.
+RUNNING = '<link rel="run" href="run"/><additionalData><screenId>{screen}</screenId></additionalData>'
+
+
+def state(screen: str) -> str:
+    """SCREEN is YouTube's id of the TV while a phone uses it, else nothing."""
+    return STATE.format(state="running" if screen else "stopped", running=RUNNING.format(screen=escape(screen)) if screen else "")
 
 
 def is_trusted(origin: str | None) -> bool:
@@ -36,11 +43,13 @@ def is_trusted(origin: str | None) -> bool:
 
 
 class Dial:
-    """In the list from start() to stop(). CHOSEN gets the code of a phone that chose this TV."""
+    """In the list from start() to stop(). CHOSEN gets the code of a phone that chose this TV. IN_USE gives what state() takes."""
 
-    def __init__(self, name: str, port: int, chosen: Callable[[str], None], search_port: int = SEARCH_PORT):
+    def __init__(
+        self, name: str, port: int, chosen: Callable[[str], None], in_use: Callable[[], str], search_port: int = SEARCH_PORT
+    ):
         self._id = str(uuid.uuid5(uuid.NAMESPACE_DNS, f"{socket.gethostname()}.{name}"))
-        self._server = ThreadingHTTPServer(("", port), self._handler(name, chosen))
+        self._server = ThreadingHTTPServer(("", port), self._handler(name, chosen, in_use))
         self._server.daemon_threads = True
         self.port = self._server.server_port
         self._searches = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -88,7 +97,7 @@ class Dial:
         except OSError as reason:
             log.info("a phone that looks for TVs got no answer: %s", reason)
 
-    def _handler(self, name: str, chosen: Callable[[str], None]) -> type[BaseHTTPRequestHandler]:
+    def _handler(self, name: str, chosen: Callable[[str], None], in_use: Callable[[], str]) -> type[BaseHTTPRequestHandler]:
         device = DEVICE.format(name=escape(name), id=self._id)
 
         class Handler(BaseHTTPRequestHandler):
@@ -99,7 +108,9 @@ class Dial:
                 if self.path == "/tv.xml":
                     self._reply(200, device, ("Application-URL", f"{here}/apps/"))
                 elif self.path.split("?")[0] == APP and is_trusted(self.headers["Origin"]):
-                    self._reply(200, STATE)
+                    screen = in_use()
+                    log.debug("the app asks for the state: %s", "running" if screen else "stopped")
+                    self._reply(200, state(screen))
                 else:
                     self._reply(404)
 
@@ -111,6 +122,7 @@ class Dial:
                 code, theme = asked.get("pairingCode", [""])[0], asked.get("theme", ["cl"])[0]
                 if not code or theme != "cl":  # YouTube Music has a list of its own
                     return self._reply(503)
+                log.debug("a phone chose the TV")
                 threading.Thread(target=chosen, args=(code,), daemon=True).start()
                 here = f"http://{self.connection.getsockname()[0]}:{self.server.server_port}"
                 self._reply(201, "", ("Location", f"{here}{APP}/run"))

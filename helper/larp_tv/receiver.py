@@ -104,6 +104,11 @@ class Receiver:
             if playing.volume != before.volume:
                 self._say(self._volume())
 
+    @property
+    def in_use(self) -> bool:
+        """Also when the phone is out of reach and what it cast still plays."""
+        return bool(self._phones or self._playing.video)
+
     def refused(self) -> None:
         """No TV could play it."""
         with self._lock:
@@ -136,6 +141,8 @@ class Receiver:
             self._linked(list(phones.values()))
         if came:
             log.info("YouTube's app is linked")
+        if left:
+            log.info("a phone left YouTube's app: by hand %s", event.get("ui"))
         if left and not phones and str(event.get("ui")).lower() == "true":  # disconnected by hand, not asleep or out of reach
             self._stop()
         self._say(

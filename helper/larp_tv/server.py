@@ -554,8 +554,12 @@ def main() -> None:
     parser.add_argument("--tv-name", default="Vice City TV", help="what YouTube's own app calls the TV")
     parser.add_argument("--cast-icon", type=int, default=0, metavar="PORT", help="show the TV behind the app's cast icon too")
     parser.add_argument("--no-app", action="store_true", help="don't let YouTube's own app link to the TV")
+    parser.add_argument(
+        "--verbose", action="store_true", help="also log what YouTube's app and the TV say to each other, by name"
+    )
     options = parser.parse_args()
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    log.setLevel(logging.DEBUG if options.verbose else logging.INFO)
     channels = ChannelFile(options.channels)
     log.info("%d channels in %s, port %d", len(channels.load()), options.channels, options.port)
     settings = options.channels.with_name("plex.txt")
