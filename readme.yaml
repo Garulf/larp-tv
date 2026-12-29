@@ -1,4 +1,7 @@
 project:
   name: larp-tv
+  owner: Garulf
+  repo: larp-tv
   license: GPL-3.0
-badges: []
+  tagline: Cast YouTube from the phone in the game to its TVs, and watch the shows and films of your Plex server on them. A ViceHook plugin for larp.
+badges: [license]

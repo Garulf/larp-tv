@@ -1,22 +1,29 @@
 {% extends "base.md.j2" %}
 
-{% block header %}
-# larp-tv
-
-Cast YouTube from the phone in the game to its TVs, and get channels with the shows and films of your Plex server on them. A mod for larp, made with ViceHook.
-{% endblock %}
-
 {% block install %}
 ## Install
 
-You need larp running game build 1.0.2.1, [ViceHook](https://github.com/0x000NULL/vicehook) 0.32 or newer in the `mods` folder beside `larp.exe`, and `python3`, `yt-dlp` and `ffmpeg` on the PC. YouTube changes often, so keep yt-dlp up to date.
+The mod runs on Linux, since its helper is a systemd user service. You need:
+
+- larp running game build 1.0.2.1
+- [ViceHook](https://github.com/0x000NULL/vicehook) 0.32 or newer in the `mods` folder beside `larp.exe`
+- Python 3.11 or newer, `yt-dlp` and `ffmpeg`. YouTube changes often, so keep yt-dlp up to date.
+- mingw-w64 with POSIX threads (`x86_64-w64-mingw32-g++-posix`), to build the plugin
+
+Close the game, then:
 
 ```sh
+git clone https://github.com/Garulf/larp-tv
+cd larp-tv
 ./build.sh
 ./install.sh <folder with larp.exe>
 ```
 
 This copies `larp-tv.asi` into `mods` and starts the helper as the user service `larp-tv`. To take both away again: `./install.sh --remove <folder with larp.exe>`.
+{% endblock %}
+
+{% block toc %}
+{{ toc(2, 3) }}
 {% endblock %}
 
 {% block usage %}
@@ -132,7 +139,19 @@ The game's script for the TV never learns about any of this. It stays on the cha
 
 ## Development
 
-`./test.sh` runs every test that works without the game. `./build.sh --selftest` builds a plugin that drives its own menu, and `harness/start.sh` plays it on a test copy of the game. `harness/start.sh remote` puts the player before a TV with a remote, and `harness/live.sh` presses buttons there. `harness/app_phone.py` plays the part of YouTube's app, to try the link with the real YouTube.
+`./test.sh` runs every test that works without the game. It needs g++ and `tox`. `./build.sh --selftest` builds a plugin that drives its own menu, and `harness/start.sh` plays it on a test copy of the game. `harness/start.sh remote` puts the player before a TV with a remote, and `harness/live.sh` presses buttons there. `harness/app_phone.py` plays the part of YouTube's app, to try the link with the real YouTube.
 
-`src/game.h` and `src/screen.h` are ported from [mod-in-game-tv](https://github.com/viper-mods/mod-in-game-tv) and [viper](https://github.com/viper-community/viper).
+The scripts in `harness/` are written for the author's own PC, with its host name and its launcher for the game, so expect to change them before they run on yours.
+{% endblock %}
+
+{% block license %}
+## License
+
+larp-tv is under the [GPL-3.0](LICENSE). It contains work of others:
+
+- `src/game.h` and `src/screen.h` are ported from [mod-in-game-tv](https://github.com/viper-mods/mod-in-game-tv) and [viper](https://github.com/viper-community/viper), both GPL-3.0.
+- `sdk/` is the SDK of [ViceHook](https://github.com/0x000NULL/vicehook), under the MIT license in `LICENSES/vicehook.txt`.
+- `sdk/natives.h` is made from the native list of [ScriptHook VI](https://github.com/modpapi/scripthook-vi), under CC BY 4.0, see `sdk/LICENSE-nativedb`.
+
+This is a fan project. It has nothing to do with YouTube, Plex or the makers of the game.
 {% endblock %}
