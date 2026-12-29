@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Every test that runs without the game: the helper (tox), the order of the channels, the spinner, the phone's icon, pages and screens, casting, the world's TVs, the sound feed, the ring buffers, and the tick queue under two sanitizers.
+# Every test that runs without the game: the helper (tox), the order of the channels, the spinner, the phone's icon, pages and screens, casting, the world's TVs, the sound feed, the ring buffers, hooks beside other mods, and the tick queue under two sanitizers.
 set -euo pipefail
 cd "$(dirname "$0")"
 out=$(mktemp -d)
@@ -20,5 +20,6 @@ small band & tenth=$!
 small rbf & eleventh=$!
 small wild & thirteenth=$!
 small screens & twelfth=$!
+small chain & fourteenth=$!
 small dial
-wait $first && wait $second && wait $third && wait $fourth && wait $fifth && wait $sixth && wait $seventh && wait $eighth && wait $ninth && wait $tenth && wait $eleventh && wait $twelfth && wait $thirteenth
+wait $first && wait $second && wait $third && wait $fourth && wait $fifth && wait $sixth && wait $seventh && wait $eighth && wait $ninth && wait $tenth && wait $eleventh && wait $twelfth && wait $thirteenth && wait $fourteenth

@@ -5,6 +5,7 @@
 #pragma once
 #include <atomic>
 #include <map>
+#include "hook.h"
 #include "icon.h"
 #include "image.h"
 #include "../build/phone_screens.h"
@@ -34,10 +35,7 @@ public:
             if (!draw(key, drawIcon)) return false;
         }
         constexpr uint8_t kSizeStarts[] = {0x56, 0x48, 0x83, 0xEC, 0x20, 0x48, 0xC7, 0x01, 0x00, 0x00, 0x00, 0x00, 0x48, 0x85, 0xD2};
-        return hookInstall(module, reinterpret_cast<void*>(game::at(kByKey)), reinterpret_cast<void*>(onByKey),
-                           reinterpret_cast<void**>(&theirByKey_), kByKeyStarts, sizeof kByKeyStarts) &&
-               hookInstall(module, reinterpret_cast<void*>(game::at(kSizeOf)), reinterpret_cast<void*>(onSizeOf),
-                           reinterpret_cast<void**>(&theirSizeOf_), kSizeStarts, sizeof kSizeStarts);
+        return hook::inFront(module, kByKey, onByKey, theirByKey_, kByKeyStarts) && hook::inFront(module, kSizeOf, onSizeOf, theirSizeOf_, kSizeStarts);
     }
 
     // NAME is as in layouts/phone_app.py, without LTV_. DRAW is as for image::fill.

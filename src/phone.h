@@ -12,7 +12,7 @@ class PhoneApp {
 public:
     bool install(HMODULE module) {
         if (!look_.isMade() || !data_.make() || !nativeWatch(kPeekMessage, onMessage)) return false;
-        if (!PhonePictures::install(module, phone::Look::sizeOf)) game::log("the phone has no pictures of ours: the game's code differs");
+        if (!PhonePictures::install(module, phone::Look::sizeOf)) game::log("the phone has no pictures of ours: another mod or another build of the game is in the way");
         for (const char* word : {"MAIN", "JUMP_BACK", "JUMP_ON", "STOP", "QUIETER", "LOUDER", "LINK", "NOW", "LEFT", "LEFT_VIDEOS", "LEFT_PLAYER"}) know(word);
         for (int i = 0; i < screens::kChannels; ++i) know("CHANNEL_" + std::to_string(i));
         for (int i = 0; i < screens::kVideos; ++i) know("VIDEO_" + std::to_string(i));
