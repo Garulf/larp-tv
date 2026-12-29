@@ -9,12 +9,14 @@ mkdir -p "$test_dir/x11" "$test_dir/logs" "$test_dir/tree/$release/mods" "$big"
 rsync -a --delete "$HOME/Games/larp/dlss5/" "$big/dlss5/"  # ReShade writes its settings back
 rm -rf "$HOME/Games/larp-tv/data"  # the copy the last run played on
 cp -a "$HOME/Games/larp/data" "$test_dir/data"
-for file in larp.exe d3dcompiler_47.dll controls.ini mods/ViceHook.dll; do
+for file in larp.exe d3dcompiler_47.dll controls.ini; do
   cp --update --preserve=timestamps "$HOME/projects/larp-main/$release/$file" "$test_dir/tree/$release/$file"
 done
+cp "$HOME/projects/larp-main/$release/mods/ViceHook.dll" "$test_dir/tree/$release/mods/"
 cp "$test_dir/larp-tv.asi" "$test_dir/tree/$release/mods/larp-tv.asi"
-rm -f "$test_dir/tree/$release/mods/"{larp-tv.ini,stand.asi,larp-phone.asi,LarpHotbox.asi,larp-ma-radio.asi}  # nothing left from the last run
+rm -f "$test_dir/tree/$release/mods/"{larp-tv.ini,stand.asi,larp-phone.asi,LarpHotbox.asi,larp-ma-radio.asi,larp-tv-neighbour.asi}  # nothing left from the last run
 [ ! -f "$test_dir/beside" ] || while read -r mod; do cp "$HOME/projects/larp-main/$release/mods/$mod" "$test_dir/tree/$release/mods/"; done < "$test_dir/beside"
+[ ! -d "$test_dir/extra" ] || cp "$test_dir"/extra/* "$test_dir/tree/$release/mods/"
 [ ! -f "$test_dir/stand.asi" ] || cp "$test_dir/stand.asi" "$test_dir/tree/$release/mods/"
 # The helper the player installed keeps the usual port.
 { echo "port = 47611"; [ ! -f "$test_dir/larp-tv.ini" ] || cat "$test_dir/larp-tv.ini"; } > "$test_dir/tree/$release/mods/larp-tv.ini"

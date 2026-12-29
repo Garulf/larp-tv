@@ -3,12 +3,14 @@
 # With --keylog it builds build/larp-tv-keylog.asi, which logs each key while the menu is open: for tests only.
 # With --sound-probe it builds build/larp-tv-sound-probe.asi, which logs what the game does with the sound of its TV.
 # With --stand it builds build/larp-tv-stand.asi, which puts the player before a TV with a remote.
+# With --neighbour it builds build/larp-tv-neighbour.asi, which hooks the game's pictures before us, as the radio mod does.
 set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p build
 name=larp-tv flags=() source=src/plugin.cpp
 [ "${1:-}" != --selftest ] || { name=larp-tv-selftest; flags=(-DTV_SELFTEST); }
 [ "${1:-}" != --stand ] || { name=larp-tv-stand; flags=(-Isrc); source=harness/remote/stand.cpp; }
+[ "${1:-}" != --neighbour ] || { name=larp-tv-neighbour; flags=(-Isrc); source=harness/remote/neighbour.cpp; }
 [ "${1:-}" != --sound-probe ] || { name=larp-tv-sound-probe; flags=(-Isrc); source=harness/remote/sound_probe.cpp; }
 [ "${1:-}" != --keylog ] || { name=larp-tv-keylog; flags=(-DTV_KEYLOG); }
 python3 layouts/phone_app.py build/phone_screens.h
