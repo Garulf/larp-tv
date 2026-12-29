@@ -24,7 +24,7 @@ print(next(props(i)["object.serial"] for i in items
            if props(i).get("media.class") == "Video/Source" and props(i).get("client.id") in ours))
 ' "/sys/fs/cgroup$(systemctl --user show -p ControlGroup --value larp-tv-test)/cgroup.procs")
 "$gst" -q pipewiresrc target-object="$node" do-timestamp=true ! videorate ! videoconvert ! videoscale \
-  ! video/x-raw,format=I420,width=1280,height=720,framerate=30/1 ! y4menc ! fdsink fd=1 |
+  ! video/x-raw,format=I420,width=1920,height=1080,framerate=30/1 ! y4menc ! fdsink fd=1 |
   exec ffmpeg -v error -y -thread_queue_size 256 -use_wallclock_as_timestamps 1 -f yuv4mpegpipe -i - \
-    -thread_queue_size 1024 -f pulse -i larp_tv_game.monitor \
-    -c:v h264_nvenc -preset p5 -cq 21 -c:a aac -b:a 160k "$1"
+    -thread_queue_size 1024 -f pulse -server "unix:$HOME/Games/larp-tv/sound/native" -i larp_tv_game.monitor \
+    -c:v h264_nvenc -preset p5 -cq 19 -c:a aac -b:a 160k "$1"

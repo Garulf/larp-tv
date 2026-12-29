@@ -7,13 +7,15 @@
 # "pattern", plays signals that can be measured (harness/pattern.py) in place of YouTube. Any other third word is a channel
 # list to play, which may hold Plex channels: the player's own plex.txt is used for those.
 # BESIDE="larp-phone.asi" plays with that plugin of the player's own mods folder too.
+# SETTINGS="wild=0" adds lines to larp-tv.ini. AFTER="UNIT=INVOCATION ..." queues behind those runs.
 # Without a word it is the self-test. Every run is filmed to video.mkv.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 copy=$(mktemp -d)
 trap 'rm -rf "$copy"' EXIT
 [ -z "${BESIDE:-}" ] || printf '%s\n' $BESIDE > "$copy/beside"
-cp -r harness/{run.sh,prepare.sh,record.sh,input.txt} "$copy/"
+cp -r harness/{run.sh,prepare.sh,record.sh,sound.sh,release.sh,input.txt} "$copy/"
+printf "%s\n" ${SETTINGS:-} > "$copy/larp-tv.ini"
 if [ "${1:-}" = real ]; then
   cp build/larp-tv.asi "$copy/larp-tv.asi"
   cp harness/real/{larp-tv.ini,timed.txt} "$copy/"
@@ -36,13 +38,15 @@ else
 fi
 touch "$copy/film"
 mkdir "$copy/helper" && cp -r helper/larp_tv "$copy/helper/"
+mkdir "$copy/harness" && cp harness/{act.sh,app_phone.py} "$copy/harness/"
 timeout 20 ssh -o BatchMode=yes albedo '! systemctl --user is-active -q larp-tv-queue && cd ~/Games/larp-tv && rm -rf helper larp-tv.ini timed.txt film live stand.asi pattern.py channel-list.txt beside'
 timeout 60 scp -qr -o BatchMode=yes "$copy/." albedo:Games/larp-tv/
-timeout 20 ssh -o BatchMode=yes albedo 'bash -s' <<'X'
-if [ -e /tmp/victory-albedo.lock.d ] || systemctl --user is-active -q larp-ma-radio-proof || systemctl --user is-active -q larp-game-session || pgrep -f "[l]arp\.exe run" >/dev/null; then
+timeout 20 ssh -o BatchMode=yes albedo 'bash -s' -- ${AFTER:-} <<'X'
+if [ $# = 0 ] && [ -e /tmp/victory-albedo.lock.d ]; then
   echo "busy, not started"; exit 1
 fi
 log=$HOME/Games/larp-tv/run.log
-systemd-run --user --quiet --collect --unit=larp-tv-queue -p StandardOutput=append:$log -p StandardError=append:$log --setenv=PATH="$PATH" ~/Games/larp-tv/run.sh
+systemd-run --user --quiet --collect --unit=larp-tv-queue -p StandardOutput=append:$log -p StandardError=append:$log --setenv=PATH="$PATH" \
+  -p RuntimeMaxSec=3h -p "ExecStopPost=$HOME/Games/larp-tv/release.sh" ~/Games/larp-tv/run.sh "$@"
 echo queued
 X

@@ -8,7 +8,7 @@ lines=$(printf '%s\n' "$@")
 names=$(sed -n 's/^[0-9]* picture //p' <<< "$lines")
 timeout 110 ssh -o BatchMode=yes albedo 'bash -s' <<X
 cd ~/Games/larp-tv
-at=\$(( \$(date +%s) - \$(stat -c %W video.mkv) + 2 )); said=\$(wc -l < run.log)
+at=\$(( \$(date +%s) - \$(stat -L -c %W video.mkv) + 2 )); said=\$(wc -l < run.log)
 awk -v at=\$at '{ at += \$1; \$1 = at; print }' <<'L' > batch.txt
 $lines
 L

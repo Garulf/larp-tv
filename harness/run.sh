@@ -1,33 +1,44 @@
 #!/usr/bin/env bash
-# On albedo: waits until no other larp session has run for a minute, then plays one test and stops it.
+# On albedo: waits for the runs ahead of it and for the lock, then plays one test and stops it. Gives way to the player.
 set -u
 test_dir=$HOME/Games/larp-tv
 lock=/tmp/victory-albedo.lock.d
 mods=$test_dir/tree/target/x86_64-pc-windows-msvc/release/mods
 say() { echo "$(date +%T) $*"; }
-busy() { [ -e $lock ] || systemctl --user is-active -q larp-game-session larp-game larp-ma-radio-proof larp-ma-radio-proof-session; }
+user_plays() { systemctl --user is-active -q larp-game-session || systemctl --user is-active -q larp-game || [ -n "$(systemctl --user list-units --plain --no-legend --state=active 'app-steam-app*')" ] || pgrep -f '[S]teamLaunch AppId=' >/dev/null; }
+faults() { journalctl -k -b --no-pager | grep -c "NVRM: Xid"; }
+recorder=
+film=/data/larp-tv/video.mkv
+most_memory=15000  # MB of the card
 
-say "waiting until the game is free"
-quiet=0
-while [ $quiet -lt 60 ]; do
-  if busy; then quiet=0; else quiet=$((quiet + 5)); fi
-  sleep 5
+# The runs ahead of this one: UNIT=INVOCATION.
+for run in "$@"; do
+  unit=${run%%=*} id=${run#*=}
+  say "waiting for $unit"
+  while systemctl --user is-active -q "$unit" && [ "$(systemctl --user show "$unit" -p InvocationID --value)" = "$id" ]; do sleep 3; done
 done
+timeout 10 nvidia-smi >/dev/null || { say "stopped: the graphics driver does not answer"; exit 1; }
 [ "$(df --output=avail -m / | tail -1)" -gt 6000 ] || { say "stopped: disk low"; exit 1; }
 "$test_dir/prepare.sh" || exit 1
 rm -rf "$mods/ViceHook.log" "$test_dir/shots"; mkdir -p "$test_dir/shots"
-sink=$(pactl load-module module-null-sink sink_name=larp_tv_game rate=48000)
-trap 'systemctl --user stop larp-tv-test-record 2>/dev/null; systemctl --user stop larp-tv-test 2>/dev/null; systemctl --user stop larp-tv-test-helper 2>/dev/null; kill $recorder 2>/dev/null; pactl unload-module "$sink"' EXIT
-rm -f "$test_dir/channels.txt" "$test_dir/sound.wav" "$test_dir/video.mkv"
+trap 'systemctl --user stop larp-tv-test-record 2>/dev/null; systemctl --user stop larp-tv-test 2>/dev/null; systemctl --user stop larp-tv-test-helper 2>/dev/null; kill $recorder 2>/dev/null; "$test_dir/sound.sh" stop' EXIT
+"$test_dir/sound.sh" start || { say "stopped: no sound server of its own"; exit 1; }
+rm -f "$test_dir/channels.txt" /data/larp-tv/sound.wav "$film"
+ln -sfn "$film" "$test_dir/video.mkv"; ln -sfn /data/larp-tv/sound.wav "$test_dir/sound.wav"
 [ ! -f "$test_dir/channel-list.txt" ] || cp "$test_dir/channel-list.txt" "$test_dir/channels.txt"
 ln -sfn "$HOME/.config/larp-tv/plex.txt" "$test_dir/plex.txt"
 systemd-run --user --quiet --collect --unit=larp-tv-test-helper --setenv=PATH="$PATH" --setenv=PYTHONUNBUFFERED=1 \
   --working-directory="$test_dir/helper" -p StandardOutput=append:"$test_dir/helper.log" -p StandardError=append:"$test_dir/helper.log" \
-  python3 $([ -f "$test_dir/pattern.py" ] && echo "$test_dir/pattern.py" || echo "-m larp_tv") --port 47611 --channels "$test_dir/channels.txt"
-parecord -d larp_tv_game.monitor --rate=48000 --channels=2 --file-format=wav "$test_dir/sound.wav" & recorder=$!
-say "starting"
-"$test_dir/play.sh"
-began=$(date +%s)
+  python3 $([ -f "$test_dir/pattern.py" ] && echo "$test_dir/pattern.py" || echo "-m larp_tv") --port 47611 --channels "$test_dir/channels.txt" --tv-name "Vice City TV (demo)" --cast-icon 47720 --verbose
+until systemctl --user is-active -q larp-tv-test; do  # another run may take the lock first: then wait again
+  say "waiting until the game is free"
+  while [ -e $lock ] || user_plays; do sleep 3; done
+  say "starting"
+  "$test_dir/play.sh"
+  sleep 15
+done
+PULSE_SERVER=unix:$test_dir/sound/native parecord -d larp_tv_game.monitor --rate=48000 --channels=2 --file-format=wav /data/larp-tv/sound.wav & recorder=$!
+began=$(date +%s) checked=0 high=0 faults_before=$(faults)
 export XDG_RUNTIME_DIR=/run/user/$(id -u)
 taken=0
 take_picture() {
@@ -84,13 +95,12 @@ film() {
   [ $filming = 0 ] && [ -f "$test_dir/film" ] && grep -aq "\[tv\] ready" "$mods/ViceHook.log" 2>/dev/null || return 0
   systemd-run --user --quiet --collect --unit=larp-tv-test-record --setenv=PATH="$PATH" \
     -p StandardOutput=append:"$test_dir/run.log" -p StandardError=append:"$test_dir/run.log" \
-    "$test_dir/record.sh" "$test_dir/video.mkv"
+    "$test_dir/record.sh" "$film"
   filming=1
   say "filming"
 }
 limit=420 patience=120
-[ ! -f "$test_dir/live" ] || limit=3000 patience=1500  # the first start of a new larp build makes its shaders first
-sleep 15
+[ ! -f "$test_dir/live" ] || limit=1440 patience=900  # the first start of a new larp build makes its shaders first
 while systemctl --user is-active -q larp-tv-test; do
   film
   if follow_script; then say "stopped: script done"; break; fi
@@ -99,7 +109,15 @@ while systemctl --user is-active -q larp-tv-test; do
   if [ $(($(date +%s) - began)) -gt $patience ] && ! grep -aq "\[tv\] ready" "$mods/ViceHook.log" 2>/dev/null; then
     take_picture stuck.png; sleep 2; say "stopped: the plugin did not start"; break
   fi
-  if systemctl --user is-active -q larp-game-session; then say "stopped: the user is playing"; break; fi
+  if user_plays; then say "stopped: the user is playing"; break; fi
+  if [ $(($(date +%s) - checked)) -ge 10 ]; then
+    checked=$(date +%s)
+    used=$(timeout 10 nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits) || { say "stopped: the graphics driver does not answer"; break; }
+    if [ "$used" -gt $most_memory ]; then high=$((high + 1)); say "card memory $used MB"; else high=0; fi
+    [ $high -lt 2 ] || { say "stopped: card memory near its budget"; break; }
+    [ "$(faults)" -le "$faults_before" ] || { say "stopped: a fault on the card"; break; }
+    if "$test_dir/sound.sh" leaks; then say "stopped: its sound reached the desktop"; break; fi
+  fi
   if [ $(($(date +%s) - began)) -gt $limit ]; then say "stopped: $limit seconds passed"; break; fi
   sleep 0.5
 done
