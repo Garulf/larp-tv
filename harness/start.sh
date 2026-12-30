@@ -6,7 +6,7 @@
 # harness/live.sh until told to stop. A second word names another build to play with, such as larp-tv-sound-probe. A third word,
 # "pattern", plays signals that can be measured (harness/pattern.py) in place of YouTube. Any other third word is a channel
 # list to play, which may hold Plex channels: the player's own plex.txt is used for those.
-# BESIDE="larp-phone.asi" plays with that plugin of the player's own mods folder too.
+# BESIDE="larp-phone.asi loose/some-mod" plays with those files and folders of the player's own mods folder too.
 # EXTRA="build/larp-tv-neighbour.asi some/ViceHook.dll" puts files of yours into the test's mods folder, over those of the player.
 # SETTINGS="wild=0" adds lines to larp-tv.ini. AFTER="UNIT=INVOCATION ..." queues behind those runs.
 # COPY_ONLY=1 copies and starts nothing, for a unit that already waits in line.

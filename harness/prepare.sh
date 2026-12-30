@@ -14,8 +14,8 @@ for file in larp.exe d3dcompiler_47.dll controls.ini; do
 done
 cp "$HOME/projects/larp-main/$release/mods/ViceHook.dll" "$test_dir/tree/$release/mods/"
 cp "$test_dir/larp-tv.asi" "$test_dir/tree/$release/mods/larp-tv.asi"
-rm -f "$test_dir/tree/$release/mods/"{larp-tv.ini,stand.asi,larp-phone.asi,LarpHotbox.asi,larp-ma-radio.asi,larp-tv-neighbour.asi}  # nothing left from the last run
-[ ! -f "$test_dir/beside" ] || while read -r mod; do cp "$HOME/projects/larp-main/$release/mods/$mod" "$test_dir/tree/$release/mods/"; done < "$test_dir/beside"
+rm -rf "$test_dir/tree/$release/mods/"{larp-tv.ini,stand.asi,larp-phone.asi,LarpHotbox.asi,larp-ma-radio.asi,larp-tv-neighbour.asi,LooseEnds.asi,vicerpf_mods.dll,loose}  # nothing left from the last run
+[ ! -f "$test_dir/beside" ] || (cd "$HOME/projects/larp-main/$release/mods" && while read -r mod; do rsync -aR "$mod" "$test_dir/tree/$release/mods/"; done < "$test_dir/beside")
 [ ! -d "$test_dir/extra" ] || cp "$test_dir"/extra/* "$test_dir/tree/$release/mods/"
 [ ! -f "$test_dir/stand.asi" ] || cp "$test_dir/stand.asi" "$test_dir/tree/$release/mods/"
 # The helper the player installed keeps the usual port.
