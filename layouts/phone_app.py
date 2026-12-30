@@ -10,12 +10,14 @@ import sys
 from pathlib import Path
 
 from parts import (
+    CHANNEL,
     DATA,
     FOCUSED,
     HOVERED,
     bind,
     box,
     focusable,
+    follows,
     goes_back,
     grid,
     group,
@@ -31,6 +33,7 @@ from parts import (
     selectable,
     shown_when,
     stack,
+    tells,
     text,
     typed,
     words,
@@ -414,7 +417,8 @@ def home_opener() -> Element:
         "uiScreenHotkeyBehavior",
         words("Name", "larptvOpen"),
         Element("Enabled", value=False),
-        group("FlowOp", [words("Link", "to_app_texture_display_only")]),
+        tells("OPENED"),
+        follows("to_app_texture_display_only"),
         words("HintText", "IB_SELECT"),
         Element("HintVisible", value=False),
         words("Message", "rage__fwuiInputMessageAccept"),
@@ -455,7 +459,7 @@ def main() -> None:
     lines = [
         "// Made by layouts/phone_app.py.\n#pragma once\n\nnamespace screens {\n\n",
         f"constexpr int kChannels = {CHANNELS}, kVideos = {VIDEOS};\n",
-        f'constexpr char kName[] = "{NAME}";\n',
+        f'constexpr char kName[] = "{NAME}", kChannel[] = "{CHANNEL}";\n',
     ]
     entries = []
     for index, (marker, build) in enumerate(SCREENS.items()):

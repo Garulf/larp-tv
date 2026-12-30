@@ -8,7 +8,7 @@
 #include "hook.h"
 #include "icon.h"
 #include "image.h"
-#include "../build/phone_screens.h"
+#include "phone_screens.h"
 
 class PhonePictures {
 public:

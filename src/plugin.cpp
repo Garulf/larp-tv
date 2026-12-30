@@ -46,7 +46,7 @@ public:
         if (!MovieSwap::install(module_) || !remote::theRemote.install(module_)) game::log("the game's own remote won't have your channels");
         if (!voice::Voice::install(module_)) game::log("no sound: the game's movies are not as expected");
         inputClaim(module_, "larp-tv", &key_, 1, "TV menu");
-        if (configGetBool("", "phone", TRUE) && !phone_.install(module_)) game::log("no app on the phone: ViceHook or the game differs");
+        if (const char* problem = configGetBool("", "phone", TRUE) ? phone_.install(module_) : nullptr) game::log("no app on the phone: %s", problem);
     }
 
     void frame() {

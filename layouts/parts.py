@@ -189,11 +189,11 @@ def meter(name: str, place: Element, value: str, *, fill: str, track: str, shown
     return part("UIMeter", name, place, bindings=bindings, more=extra, **more)
 
 
-def _tells(word: str) -> Element:
+def tells(word: str) -> Element:
     return group("ScriptEventOp", [words("EventChannel", CHANNEL), words("HashParameter", word)])
 
 
-def _follows(link: str) -> Element:
+def follows(link: str) -> Element:
     return group("FlowOp", [words("Link", link)])
 
 
@@ -209,9 +209,9 @@ def navigable(*flags: str) -> Element:
 
 
 def selectable(word: str, link: str | None = None) -> Element:
-    parts = [words("Name", "selectable"), words("Flags", "OP_TRIGGER_FLAGS_ON_SELECT"), _tells(word)]
+    parts = [words("Name", "selectable"), words("Flags", "OP_TRIGGER_FLAGS_ON_SELECT"), tells(word)]
     if link:
-        parts.append(_follows(link))
+        parts.append(follows(link))
     return typed(
         "Item",
         "uiScreenSelectableBehavior",
@@ -226,8 +226,8 @@ def goes_back(link: str, word: str) -> Element:
         "Item",
         "uiScreenHotkeyBehavior",
         words("Name", "back"),
-        _tells(word),
-        _follows(link),
+        tells(word),
+        follows(link),
         words("HintText", "IB_BACK"),
         words("Message", "rage__fwuiInputMessageBack"),
     )
