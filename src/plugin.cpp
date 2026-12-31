@@ -12,7 +12,6 @@
 #include "phone.h"
 #include "placed.h"
 #include "remote.h"
-#include "focus.h"
 #include "screen.h"
 #include "spinner.h"
 #include "stations.h"
@@ -70,7 +69,6 @@ public:
         obeyRemote();
         usePhone();
         obeyApp();
-        useFocus(player);
         lookAfterWildTvs();
         if (watching()) watch();
         if (menu_.isOpen()) {
@@ -84,7 +82,6 @@ public:
 
     // While the game is paused or loading, no key counts.
     void rest() {
-        focus_.clear();
         pressed.clear();
         keyboard_.take();
         if (!menu_.isOpen()) giveInputBack();
@@ -101,7 +98,6 @@ public:
 
     // Puts the game back as it was, without waiting: ViceHook is about to unload the plugin.
     void leave() {
-        focus_.clear();
         if (watching()) turnOff();
         placed_.takeAll();
     }
@@ -124,7 +120,7 @@ private:
 
     MenuModel model() const {
         std::string status = link_.connected() ? link_.status() : "The TV helper is not running";
-        return {lineup_.tv(), url_, std::move(status), tvNear_, tvNear_ && placed_.isOneOfOurs(tv_.position), volume_, brightness_};
+        return {ticks::only(true, lineup_.all()), url_, std::move(status), tvNear_, tvNear_ && placed_.isOneOfOurs(tv_.position), volume_, brightness_};
     }
 
     // In a vehicle these buttons are the radio's.
@@ -231,32 +227,6 @@ private:
         placed_.remove(at);
         tvNear_ = false;
         link_.setStatus("");
-    }
-
-    void useFocus(const Vector3& player) {
-        using focus::Action;
-        const bool blocked = menu_.isOpen() || owner_;
-        const char* notice = !link_.connected() ? "TV helper disconnected" : lineup_.tv().empty() ? "Add a Plex channel in the TV menu" : "";
-        const auto action = focus_.frame(module_, player, blocked, watching() ? tv_.entity : 0, volume_, notice, sets_);
-        if (action == Action::None) return;
-        const auto& target = focus_.target();
-        const bool here = watching() && tv_.entity == target.entity;
-        if (action == Action::Power && here) {
-            leaveToPlayer();
-            return turnOff();
-        }
-        if (action == Action::Louder || action == Action::Quieter) {
-            if (here) setVolume(volume_ + (action == Action::Louder ? 5 : -5));
-            return;
-        }
-        if (*notice) return;
-        const auto url = lineup_.stepFrom(here ? url_ : "", action == Action::Previous ? -1 : 1);
-        if (!here) {
-            if (watching()) turnOff();
-            tv_ = target;
-            tvNear_ = true;
-        }
-        tuneHere(url);
     }
 
     // The game's own remote was used on a TV of the game's.
@@ -645,7 +615,6 @@ private:
     Link link_;
     dial::Lineup lineup_;
     PlacedTvs placed_;
-    focus::Remote focus_;
     Picture picture_{ticks::kWidth, ticks::kHeight, image::Float16};  // see glow.h
     Screen screen_;
     Menu menu_;

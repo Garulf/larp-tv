@@ -5,7 +5,6 @@
 // place of its own, and the presses that move among our channels don't reach it.
 #pragma once
 #include <algorithm>
-#include <array>
 #include <atomic>
 #include <cctype>
 #include <mutex>
@@ -77,15 +76,6 @@ public:
     std::optional<std::string> asked() {
         std::lock_guard lock(mutex_);
         return std::exchange(asked_, std::nullopt);
-    }
-
-    // The game's script has first claim to the buttons while it offers TV options.
-    bool hasPrompt() const {
-        std::array<int, kMostOptions> options;
-        std::unique_lock lock(mutex_);
-        const auto end = std::copy(options_.begin(), options_.end(), options.begin());
-        lock.unlock();
-        return std::any_of(options.begin(), end, [](int option) { return call<BOOL>(kOptionExists, option); });
     }
     // Where the TVs are that were turned off since the last call.
     std::vector<Vector3> turnedOff() {

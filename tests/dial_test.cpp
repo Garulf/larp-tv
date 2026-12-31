@@ -47,17 +47,6 @@ static void channelsChangeWithTheListAndTheCast() {
 
 int main() {
     channelsChangeWithTheListAndTheCast();
-    Lineup lineup;
-    CHECK(lineup.stepFrom("", 1).empty());
-    lineup.update(Lineup::Channels{{"plex A", "A"}, {"youtube", "B"}, {"plex C", "C"}}, "", false);
-    CHECK(lineup.stepFrom("", 1) == "plex A");
-    CHECK(lineup.stepFrom("youtube", -1) == "plex C");
-    CHECK(lineup.stepFrom("plex A", -1) == "plex C");
-    CHECK(lineup.stepFrom("plex C", 1) == "plex A");
-    CHECK(lineup.stepFrom("plex A", 1) == "plex C");
-    CHECK(lineup.stepFrom("plex C", -1) == "plex A");
-    lineup.update(Lineup::Channels{}, "youtube", true);
-    CHECK(lineup.tv().empty());
     CHECK(Tv{2}.presses(">>>>>>>") == "bc01abc");
     CHECK(Tv{2}.presses("<<<<<<") == "10cba1");
     CHECK(Tv{1}.presses("<><><<") == "0a0a0c");
