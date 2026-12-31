@@ -75,7 +75,7 @@ inline void report(const Television& tv, const char* what) {
         for (const int16_t sample : tick->sound) loudest = std::max(loudest, std::abs(int(sample)));
     game::log("%s: watching %d, %u pictures, %.2f ms each, %u gaps, tick %d, loudest %d, %zu channels, status '%s'", what,
               tv.watching(), tv.picturesShown(), tv.msPerPicture(), tv.gaps(), tick != nullptr,
-              loudest, tv.link().channels().size(), tv.link().status().c_str());
+              loudest, tv.channelCount(), tv.link().status().c_str());
     game::log("%s: %d frames, plugin takes %.2f ms each, at most %.2f", what, cost.frames, cost.total / std::max(cost.frames, 1), cost.most);
     cost = {};
 }

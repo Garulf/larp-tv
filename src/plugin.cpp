@@ -43,6 +43,9 @@ public:
           brightness_(std::clamp(configGetInt("", "brightness", 3), Glow::kLeast, Glow::kMost)),
           link_(queue_, uint16_t(configGetInt("", "port", 47610))) {
         placed_.load();
+    }
+
+    void install() {
         if (!MovieSwap::install(module_) || !remote::theRemote.install(module_)) game::log("the game's own remote won't have your channels");
         if (!voice::Voice::install(module_)) game::log("no sound: the game's movies are not as expected");
         inputClaim(module_, "larp-tv", &key_, 1, "TV menu");
@@ -101,6 +104,7 @@ public:
 
     bool watching() const { return !url_.empty(); }
     const Link& link() const { return link_; }
+    size_t channelCount() const { return lineup_.all().size(); }
     uint32_t gaps() const { return feed_.gaps(); }
     const game::Object& tv() const { return tv_; }
     size_t menuRow() const { return menu_.selected(); }
@@ -116,7 +120,7 @@ private:
 
     MenuModel model() const {
         std::string status = link_.connected() ? link_.status() : "The TV helper is not running";
-        return {ticks::only(true, link_.channels()), url_, std::move(status), tvNear_, tvNear_ && placed_.isOneOfOurs(tv_.position), volume_, brightness_};
+        return {ticks::only(true, lineup_.all()), url_, std::move(status), tvNear_, tvNear_ && placed_.isOneOfOurs(tv_.position), volume_, brightness_};
     }
 
     // In a vehicle these buttons are the radio's.
@@ -237,8 +241,7 @@ private:
 
         const auto place = remotesTv();
         const bool isHere = watching() && place && isSame(*place);
-        auto channels = ticks::only(true, listed());
-        if (watching() && std::ranges::find(channels, url_, &ticks::Channel::url) == channels.end()) channels.push_back({url_, cast_.isOn() ? "YouTube" : nameOf(listed(), url_)});
+        auto channels = lineup_.update(link_.takeChannels(), url_, cast_.isOn());
         remote.update(std::move(channels), isHere && !isWaiting_ ? url_ : "", place ? movieAt(*place) : remote::kNoMovie);
     }
 
@@ -251,6 +254,7 @@ private:
 
     // The TV that the game's remote is for: the nearest of those that are on.
     std::optional<Vector3> remotesTv() const {
+        if (sets_.empty() && !(watching() && carrier_.isOnTv())) return {};
         const Vector3 me = world::player();
         std::optional<Vector3> nearest;
         if (watching() && carrier_.isOnTv()) nearest = tv_.position;
@@ -271,7 +275,8 @@ private:
         std::vector<uint64_t> tvs;
         for (const auto& set : sets_)
             if (!set.isPlayers && !stations_.isFixed(set.position)) tvs.push_back(set.id);
-        wild_.see(tvs, listed());
+        wild_.see(tvs, lineup_.all());
+        if (sets_.empty() && !isWild_) return;
         const Vector3 me = world::player();
         if (watching()) {
             if (isWild_ && (!isRemotesTv() || game::distance(tv_.position, me) > kWildTo)) turnOff();
@@ -318,10 +323,11 @@ private:
 
     // At once when something changed, and each second for how far it is.
     void tellApp() {
+        if (!link_.connected()) return;
         const char* state = !cast_.isOn() ? "none" : cast_.isPaused() ? "paused" : cast_.isLoading() ? "loading" : "playing";
         const std::string after = " " + std::to_string(cast_.isOn() ? cast_.video().seconds : 0) + " " + std::to_string(volume_) + (cast_.isOn() ? " " + cast_.video().url : "");
         const uint64_t now = GetTickCount64();
-        if (!link_.connected() || (state + after == toldApp_ && now < tellsApp_)) return;
+        if (now < tellsApp_ && state + after == toldApp_) return;
         toldApp_ = state + after;
         tellsApp_ = now + kTellAppMs;
         link_.say("casting " + std::string(state) + " " + std::to_string(cast_.position()) + after);
@@ -334,6 +340,7 @@ private:
             link_.say("list");
             phoneNotice_ = cast_.isOn() || isTvNear() ? "" : kNoTv;
         }
+        if (!phone_.needsUpdate()) return;
         const phone::Now now = phoneNow();
         for (const phone::Choice& choice : phone_.frame(now)) obeyPhone(choice);
         if (const uint64_t time = GetTickCount64(); phone_.showsCode() && time >= asksCode_) {
@@ -359,10 +366,8 @@ private:
         }
     }
 
-    std::vector<ticks::Channel> listed() const { return link_.connected() ? link_.channels() : std::vector<ticks::Channel>{}; }
-
     phone::Now phoneNow() const {
-        phone::Now now{link_.connected(), ticks::only(false, listed()), {}, link_.appLink(), volume_, phoneNotice_};
+        phone::Now now{link_.connected(), ticks::only(false, lineup_.all()), {}, link_.appLink(), volume_, phoneNotice_};
         if (!cast_.isOn()) return now;
         const cast::Video& video = cast_.video();
         now.casting = {video.url, video.title, video.by, video.seconds, int(cast_.position()), cast_.isPaused(), cast_.isLoading()};
@@ -392,7 +397,7 @@ private:
 
     void castFromPhone(const phone::Choice& choice) {
         const phone::Video& video = choice.video;
-        if (takeNearestTv()) castHere({choice.channel, video.url, video.title, nameOf(link_.channels(), choice.channel), video.seconds});
+        if (takeNearestTv()) castHere({choice.channel, video.url, video.title, nameOf(lineup_.all(), choice.channel), video.seconds});
     }
 
     bool castHere(cast::Video video, double seconds = 0) {
@@ -610,6 +615,7 @@ private:
     ticks::Feed feed_{queue_};
     Carrier carrier_;
     Link link_;
+    dial::Lineup lineup_;
     PlacedTvs placed_;
     Picture picture_{ticks::kWidth, ticks::kHeight, image::Float16};  // see glow.h
     Screen screen_;
@@ -662,6 +668,7 @@ static void scriptMain() {
     if (!game::buildIsKnown()) return;
     for (int steady = 0; steady < 16; steady = world::isPlaying() ? steady + 1 : 0) scriptWait(500);
     television = std::make_unique<Television>();
+    television->install();
     keyboardHandlerRegister(onKey);
     game::log("ready");
     while (true) {

@@ -35,7 +35,12 @@ public:
         data_.set("focus", hasFocus_);
         if (!std::exchange(wasChosen_, false)) return false;
         pages_.begin();
+        showsAt_ = 0;
         return isOpen_ = true;
+    }
+
+    bool needsUpdate() const {
+        return !words_.empty() || (isOpen_ && GetTickCount64() >= showsAt_);
     }
 
     // What the player chose since the last frame.
@@ -47,7 +52,6 @@ public:
             isOpen_ = word != "LEFT";
             choices.push_back(pages_.choose(word));
         }
-        if (choices.empty() && GetTickCount64() < showsAt_) return choices;
         showsAt_ = GetTickCount64() + kShowMs;
         data_.show(pages_.view());
         if (isOpen_) draw(now);

@@ -17,6 +17,7 @@ inline bool isPlugin(uintptr_t at) {
 // mod's function, and THEIRS leads there: so call it for whatever is not ours.
 template <typename Function, size_t N>
 bool inFront(HMODULE module, uint32_t rva, Function mine, Function& theirs, const uint8_t (&starts)[N]) {
+    scriptWait(0);
     const auto read = [](uintptr_t at, void* out, size_t size) { return memRead(reinterpret_cast<const void*>(at), out, size) != FALSE; };
     const auto original = reinterpret_cast<void**>(&theirs);
     const uintptr_t function = game::at(rva);

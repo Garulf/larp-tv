@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <map>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -133,16 +134,16 @@ public:
     const std::string& channel() const { return channel_; }
 
     // The videos of the open channel that have a row.
-    std::vector<Video> videos() const {
+    std::span<const Video> videos() const {
         const auto found = listings_.find(channel_);
         if (found == listings_.end()) return {};
         const auto& all = found->second.videos;
-        return {all.begin(), all.begin() + ptrdiff_t(std::min(all.size(), room_.videos))};
+        return {all.data(), std::min(all.size(), room_.videos)};
     }
 
     // Those that have a row.
-    std::vector<ticks::Channel> channels() const {
-        return {now_.channels.begin(), now_.channels.begin() + ptrdiff_t(std::min(now_.channels.size(), room_.channels))};
+    std::span<const ticks::Channel> channels() const {
+        return {now_.channels.data(), std::min(now_.channels.size(), room_.channels)};
     }
 
     // WORD is what the chosen part of a page tells.

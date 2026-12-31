@@ -35,9 +35,9 @@ public:
         if (socket_ != INVALID_SOCKET) send(socket_, text.data(), int(text.size()), 0);
     }
 
-    std::vector<ticks::Channel> channels() const {
+    std::optional<std::vector<ticks::Channel>> takeChannels() {
         std::lock_guard lock(mutex_);
-        return channels_;
+        return std::exchange(channels_, std::nullopt);
     }
     std::string status() const {
         std::lock_guard lock(mutex_);
@@ -92,6 +92,7 @@ private:
 
     void forgetApp() {
         std::lock_guard lock(mutex_);
+        channels_.emplace();
         appLink_ = {};
         commands_.clear();
     }
@@ -163,7 +164,7 @@ private:
     const HANDLE ended_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     mutable std::mutex mutex_;
     SOCKET socket_ = INVALID_SOCKET;
-    std::vector<ticks::Channel> channels_;
+    std::optional<std::vector<ticks::Channel>> channels_;
     std::vector<phone::Listing> listings_;
     std::vector<cast::Command> commands_;
     phone::AppLink appLink_;

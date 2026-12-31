@@ -52,10 +52,10 @@ public:
     }
 
     // Each frame: our channels, the address of the one on the remote's TV ("" for none), and the game's movie there.
-    void update(std::vector<ticks::Channel> channels, const std::string& onTv, int movie) {
+    void update(std::optional<dial::Lineup::Channels> channels, const std::string& onTv, int movie) {
         if (!installed_) return;
         std::unique_lock lock(mutex_);
-        channels_ = std::move(channels);
+        if (channels) channels_ = std::move(*channels);
         movie_ = movie;
         if (!asked_) shown_ = onTv;
         const std::string title = ownTitle();
@@ -115,6 +115,8 @@ private:
 
     template <typename F>
     static bool hook(HMODULE module, uint32_t rva, std::initializer_list<uint8_t> starts, F* mine, F*& theirs) {
+        // ViceHook suspends the game's threads to install each hook. Spread them over script ticks.
+        scriptWait(0);
         if (hookInstall(module, reinterpret_cast<void*>(game::at(rva)), reinterpret_cast<void*>(mine), reinterpret_cast<void**>(&theirs),
                         starts.begin(), int(starts.size())))
             return true;
@@ -152,8 +154,9 @@ private:
     }
 
     int shownIndex() const {
+        if (shown_.empty()) return dial::kBuiltin;
         const auto found = std::find_if(channels_.begin(), channels_.end(), [&](const auto& channel) { return channel.url == shown_; });
-        return shown_.empty() || found == channels_.end() ? dial::kBuiltin : int(found - channels_.begin());
+        return found == channels_.end() ? dial::kBuiltin : int(found - channels_.begin());
     }
 
     // "TV (Weazel)" with our channel's name in it; "" while the game's channel shows.
