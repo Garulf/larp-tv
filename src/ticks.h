@@ -29,9 +29,7 @@ using TickPtr = std::shared_ptr<Tick>;
 // Holds a fixed number of ticks. A tick from pop() comes back by itself when its last user lets go of it.
 class Queue {
 public:
-    explicit Queue(size_t count) {
-        for (size_t i = 0; i < count; ++i) shared_->free.push_back(std::make_unique<Tick>());
-    }
+    explicit Queue(size_t count) { shared_->free.resize(count); }
 
     // Starts a new generation: what is queued is dropped, and so is what still arrives of older ones.
     void retune(uint32_t generation) {
@@ -51,6 +49,9 @@ public:
         if (over()) return nullptr;
         auto tick = std::move(shared_->free.back());
         shared_->free.pop_back();
+        lock.unlock();
+        // The receiver allocates each picture on first use, outside the sound thread's lock.
+        if (!tick) tick = std::make_unique<Tick>();
         tick->generation = generation;
         return tick;
     }

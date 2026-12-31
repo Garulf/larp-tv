@@ -1,7 +1,37 @@
 // Where a press of the game's own channel buttons leads. Our channels come after the game's last one, and then its first one again.
 #pragma once
+#include <algorithm>
+#include <optional>
+#include <utility>
+#include "ticks.h"
 
 namespace dial {
+
+class Lineup {
+public:
+    using Channels = std::vector<ticks::Channel>;
+
+    const Channels& all() const { return all_; }
+
+    // The remote also needs the current channel when it came from the phone or a TV the game switched on.
+    std::optional<Channels> update(std::optional<Channels> received, const std::string& playing, bool casting) {
+        if (!received && playing == playing_ && casting == casting_) return std::nullopt;
+        if (received) all_ = std::move(*received);
+        playing_ = playing;
+        casting_ = casting;
+        auto channels = ticks::only(true, all_);
+        if (!playing.empty() && std::ranges::find(channels, playing, &ticks::Channel::url) == channels.end()) {
+            const auto found = std::ranges::find(all_, playing, &ticks::Channel::url);
+            channels.push_back({playing, casting ? "YouTube" : found == all_.end() ? "" : found->name});
+        }
+        return channels;
+    }
+
+private:
+    Channels all_;
+    std::string playing_;
+    bool casting_ = false;
+};
 
 enum class Builtin { None, First, Between, Last };  // which of the game's channels its TV script is on, seen or not; None when it has the TV off
 constexpr int kBuiltin = -1;

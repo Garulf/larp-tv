@@ -58,6 +58,17 @@ static void ticksArriveInOrderAndOldOnesAreSkipped() {
     CHECK(queue.pop()->number == 0);
 }
 
+static void aSlotReusesItsPictureAcrossChannels() {
+    Queue queue(1);
+    auto first = queue.empty(0);
+    CHECK(first->picture.size() == kPictureBytes);
+    auto* pixels = first->picture.data();
+    queue.push(std::move(first));
+    queue.retune(1);
+    auto next = queue.empty(1);
+    CHECK(next->generation == 1 && next->picture.data() == pixels);
+}
+
 static void brokenMessagesEndTheConnection() {
     Queue queue(1);
     Wire wire;
@@ -132,11 +143,12 @@ static void picturesGlow() {
 
 int main() {
     ticksArriveInOrderAndOldOnesAreSkipped();
+    aSlotReusesItsPictureAcrossChannels();
     brokenMessagesEndTheConnection();
     aFullQueueWaitsUntilATickIsLetGo();
     flippingOrClosingWakesTheReader();
     aTickMayOutliveTheQueue();
     channelsAreRead();
     picturesGlow();
-    std::puts("ticks: 7 tests passed");
+    std::puts("ticks: 8 tests passed");
 }

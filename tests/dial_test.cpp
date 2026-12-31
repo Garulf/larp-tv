@@ -28,7 +28,25 @@ struct Tv {
     }
 };
 
+static void channelsChangeWithTheListAndTheCast() {
+    Lineup lineup;
+    const Lineup::Channels channels{{"plex show: A", "A"}, {"video", "B"}};
+    const auto first = lineup.update(channels, "", false);
+    CHECK(first && first->size() == 1 && first->front().name == "A");
+    CHECK(!lineup.update({}, "", false));
+    CHECK(lineup.all().size() == 2);
+    CHECK(lineup.update({}, "plex show: A", false)->size() == 1);
+    CHECK(lineup.update({}, "video", false)->back().name == "B");
+    CHECK(lineup.update({}, "video", true)->back().name == "YouTube");
+    CHECK(!lineup.update({}, "video", true));
+    CHECK(lineup.update(Lineup::Channels{}, "video", true)->size() == 1);
+    CHECK(lineup.all().empty());
+    CHECK(lineup.update({}, "", false)->empty());
+    CHECK(lineup.update(channels, "", false)->size() == 1);
+}
+
 int main() {
+    channelsChangeWithTheListAndTheCast();
     CHECK(Tv{2}.presses(">>>>>>>") == "bc01abc");
     CHECK(Tv{2}.presses("<<<<<<") == "10cba1");
     CHECK(Tv{1}.presses("<><><<") == "0a0a0c");

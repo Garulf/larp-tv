@@ -1,6 +1,6 @@
 [project]
 name = "larp-tv"
-version = "0.1.0"
+version = "0.1.1"
 description = "Feeds YouTube channels to the TVs in the game"
 requires-python = ">=3.11"
 license = "GPL-3.0-or-later"

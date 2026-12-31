@@ -89,9 +89,11 @@ public:
     static bool install(HMODULE module) {
         constexpr uint8_t kBlockStarts[] = {0x48, 0x83, 0xEC, 0x28, 0x45, 0x85, 0xC0, 0x74};
         constexpr uint8_t kRoomStarts[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28};
-        return hookInstall(module, reinterpret_cast<void*>(game::at(kBlockIsReady)), reinterpret_cast<void*>(onBlock),
-                           reinterpret_cast<void**>(&theirBlock_), kBlockStarts, sizeof kBlockStarts) &&
-               hookInstall(module, reinterpret_cast<void*>(game::at(kEngineRoom)), reinterpret_cast<void*>(onRoom),
+        scriptWait(0);
+        if (!hookInstall(module, reinterpret_cast<void*>(game::at(kBlockIsReady)), reinterpret_cast<void*>(onBlock),
+                         reinterpret_cast<void**>(&theirBlock_), kBlockStarts, sizeof kBlockStarts)) return false;
+        scriptWait(0);
+        return hookInstall(module, reinterpret_cast<void*>(game::at(kEngineRoom)), reinterpret_cast<void*>(onRoom),
                            reinterpret_cast<void**>(&theirRoom_), kRoomStarts, sizeof kRoomStarts);
     }
 
