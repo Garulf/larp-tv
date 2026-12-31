@@ -30,10 +30,12 @@ public:
                 for (int x = 0; x < icon::kSize; ++x) reinterpret_cast<uint32_t*>(pixels + size_t(pitch) * y)[x] = icon::pixel(x, y);
         };
         for (const auto& [name, key] : screens::kPictures) pictures_[key].size = sizeOf(name);
-        for (const uint64_t key : {kIcon, keyOf("ICON")}) {
-            pictures_[key].size = {icon::kSize, icon::kSize};
-            if (!draw(key, drawIcon)) return false;
-        }
+        auto& tile = pictures_[kIcon];
+        tile.size = {icon::kSize, icon::kSize};
+        if (!draw(kIcon, drawIcon)) return false;
+        auto& pageIcon = pictures_[keyOf("ICON")];
+        pageIcon.size = tile.size;
+        pageIcon.texture = tile.texture.load();
         constexpr uint8_t kSizeStarts[] = {0x56, 0x48, 0x83, 0xEC, 0x20, 0x48, 0xC7, 0x01, 0x00, 0x00, 0x00, 0x00, 0x48, 0x85, 0xD2};
         return hook::inFront(module, kByKey, onByKey, theirByKey_, kByKeyStarts) && hook::inFront(module, kSizeOf, onSizeOf, theirSizeOf_, kSizeStarts);
     }

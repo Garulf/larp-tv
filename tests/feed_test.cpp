@@ -110,6 +110,34 @@ static void remembersWhatItGave() {
     CHECK(isSilent(last));
 }
 
+static void silenceReplacesHistoryAcrossWrap() {
+    Queue queue(8);
+    Feed feed(queue);
+    constexpr uint32_t played = Feed::kStart * kTickFrames;
+    take(feed, Feed::kRemembered - 4);
+    send(queue, 1, Feed::kStart);
+    take(feed, played - 1);
+    const auto partial = take(feed, 5, kSampleRate, 4);
+    CHECK(partial[0] == 400 && partial[1] == -400);
+    CHECK(std::all_of(partial.begin() + 2, partial.end(), [](int16_t s) { return s == 0; }));
+    std::vector<int16_t> replay(10);
+    feed.repeat(replay.data(), 5, 2);
+    CHECK(replay[0] == 400 && replay[1] == -400 && replay[2] == 0 && replay[9] == 0);
+    take(feed, Feed::kRemembered - played - 4);
+    CHECK(isSilent(take(feed, 8)));
+    replay.resize(16);
+    feed.repeat(replay.data(), 8, 2);
+    CHECK(isSilent(replay) && feed.gaps() == 1);
+
+    send(queue, 5, Feed::kStart);
+    CHECK(take(feed, 10)[0] == 500);
+    CHECK(numberOf(feed.heard(11)) == 4 && numberOf(feed.heard(10)) == 5);
+    take(feed, played + Feed::kRemembered + 1);
+    replay.resize(2 * Feed::kRemembered);
+    feed.repeat(replay.data(), Feed::kRemembered, 2);
+    CHECK(isSilent(replay) && feed.gaps() == 2);
+}
+
 static void suitsOtherFormats() {
     Queue queue(12);
     Feed feed(queue);
@@ -166,6 +194,7 @@ int main() {
     saysWhatIsHeard();
     aNewChannelStartsClean();
     remembersWhatItGave();
+    silenceReplacesHistoryAcrossWrap();
     suitsOtherFormats();
     volumeGlides();
     playsToNobody();
