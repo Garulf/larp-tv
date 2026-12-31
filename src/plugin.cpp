@@ -556,12 +556,10 @@ private:
         const auto began = std::chrono::steady_clock::now();
         useLight(light());
         const bool isDrawn = picture_.drawNext([&, isPlain = screen_.isPlain()](uint8_t* pixels, uint32_t pitch) {
+            if (isPlain) return band::light<ticks::kWidth>(glow_, picture, ticks::kHeight, pixels, pitch);
             constexpr size_t kRow = size_t(ticks::kWidth) * 4;
-            std::array<uint8_t, kRow> squeezed;
-            for (uint32_t y = 0; y < ticks::kHeight; ++y) {
-                if (isPlain) band::row(picture, ticks::kWidth, ticks::kHeight, y, squeezed.data());
-                glow_.light(isPlain ? squeezed.data() : picture + kRow * y, reinterpret_cast<uint64_t*>(pixels + size_t(pitch) * y), ticks::kWidth);
-            }
+            for (uint32_t y = 0; y < ticks::kHeight; ++y)
+                glow_.light(picture + kRow * y, reinterpret_cast<uint64_t*>(pixels + size_t(pitch) * y), ticks::kWidth);
         });
         if (isDrawn) screen_.show(picture_.shown());
         msDrawing_ += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();

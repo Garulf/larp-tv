@@ -15,7 +15,10 @@ public:
         for (int i = 0; i < 256; ++i) {
             const float value = float(i) / 255;
             const float light = value <= 0.04045f ? value / 12.92f : std::pow((value + 0.055f) / 1.055f, 2.4f);
-            half_[i] = toHalf(light * brightness);
+            const uint64_t half = toHalf(light * brightness);
+            red_[i] = half | uint64_t(0x3C00) << 48;
+            green_[i] = half << 16;
+            blue_[i] = half << 32;
         }
     }
 
@@ -24,7 +27,7 @@ public:
         for (size_t i = 0; i < count; ++i, rgba += 4) out[i] = pixel(rgba[0], rgba[1], rgba[2]);
     }
     uint64_t pixel(uint8_t r, uint8_t g, uint8_t b) const {
-        return half_[r] | half_[g] << 16 | half_[b] << 32 | uint64_t(0x3C00) << 48;
+        return red_[r] | green_[g] | blue_[b];
     }
 
     // Zero or a value from 2^-14 up to 65504; what is smaller becomes zero.
@@ -36,5 +39,5 @@ public:
     }
 
 private:
-    std::array<uint64_t, 256> half_{};
+    std::array<uint64_t, 256> red_, green_, blue_;
 };

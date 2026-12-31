@@ -21,20 +21,16 @@ public:
         followRetune();
         const float from = std::exchange(gain_, gain), step = (gain - from) / float(std::max(frames, 1u));
         for (uint32_t i = 0; i < frames; ++i, ++written_, out += channels) {
-            auto& remembered = given_[written_ % kRemembered];
-            remembered = {};
-            if (!has()) {
-                std::fill(out, out + channels, int16_t(0));
-                continue;
-            }
+            if (!has()) return silence(out, frames - i, channels);
             const float now = from + step * float(i);
             const int16_t* at = playing_->sound.data() + 2 * size_t(position_ / rate);
             if (channels == 1) out[0] = int16_t(float(at[0] + at[1]) / 2 * now);
             for (uint32_t c = 0; channels > 1 && c < channels; ++c) out[c] = c < 2 ? int16_t(float(at[c]) * now) : int16_t(0);
-            remembered = {out[0], out[channels > 1]};
+            given_[written_ % kRemembered] = {out[0], out[channels > 1]};
             position_ += kSampleRate;
-            if (position_ / rate >= kSamples / 2) {
-                position_ -= uint64_t(kSamples / 2) * rate;
+            const uint64_t end = uint64_t(kSamples / 2) * rate;
+            if (position_ >= end) {
+                position_ -= end;
                 playing_ = nullptr;
             }
         }
@@ -78,6 +74,16 @@ private:
         running_ = false;
         begun_.clear();
         std::fill(given_.begin(), given_.end(), Frame{});
+    }
+
+    // Try the queue again on the next audio callback.
+    void silence(int16_t* out, uint32_t frames, uint32_t channels) {
+        std::fill_n(out, size_t(frames) * channels, int16_t(0));
+        const size_t at = written_ % kRemembered, count = std::min(frames, kRemembered);
+        const size_t first = std::min(count, kRemembered - at);
+        std::fill_n(given_.begin() + at, first, Frame{});
+        std::fill_n(given_.begin(), count - first, Frame{});
+        written_ += frames;
     }
 
     bool has() {
