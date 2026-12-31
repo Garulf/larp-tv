@@ -178,8 +178,11 @@ def test_a_converted_film_is_ended_at_plex_when_the_viewer_leaves(station, plex)
     viewer.say("tune 1 plex movies: Best of")
     while color(viewer.hear(TICK, 1)) != GREEN:
         viewer.say("next 1")
-    viewer.say("stop 1")
+    viewer.say("stop 2")
     deadline = time.time() + 5
+    # Like the plugin, drain any frame already in flight so sendall can return and release the Plex session.
+    viewer.say("list")
+    viewer.hear(LIST)
     while not any("/universal/stop" in asked for asked in plex.asked):
         assert time.time() < deadline
         time.sleep(0.05)
