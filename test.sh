@@ -22,6 +22,5 @@ small wild & thirteenth=$!
 small screens & twelfth=$!
 small chain & fourteenth=$!
 small phone_edits & fifteenth=$!
-small focus
 small dial
 wait $first && wait $second && wait $third && wait $fourth && wait $fifth && wait $sixth && wait $seventh && wait $eighth && wait $ninth && wait $tenth && wait $eleventh && wait $twelfth && wait $thirteenth && wait $fourteenth && wait $fifteenth

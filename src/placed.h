@@ -1,6 +1,7 @@
 // TVs the player put somewhere. They are kept in larp-tv.ini and stand there again in the next session.
 #pragma once
 #include "world.h"
+#include "tv_focus.h"
 
 class PlacedTvs {
 public:
@@ -96,6 +97,7 @@ private:
         ENTITY::SET_ENTITY_COORDS_NO_OFFSET(tv.object, tv.at, FALSE, FALSE, FALSE, 0.0f);
         ENTITY::SET_ENTITY_HEADING(tv.object, tv.heading);
         tv.stands = true;
+        remote::TvFocus::placed(tv.object);
         return true;
     }
 

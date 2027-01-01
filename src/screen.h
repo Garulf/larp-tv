@@ -105,12 +105,12 @@ private:
 class Screen {
 public:
     // A TV that plays a movie needs no material: MovieSwap has its picture.
-    bool attach(const game::Object& tv) {
+    bool attach(const game::Object& tv, bool registeredTv = false) {
         tv_ = tv;
         group_ = game::shaderGroupOf(tv.entity);
         const auto shaders = group_ ? game::shadersOf(group_) : std::vector<uintptr_t>{};
         game::log("TV %llx: %zu materials", tv.model, shaders.size());
-        if (MovieSwap::playsMovie(tv.entity) && tv.model != game::kSafehouseTv && tv.model != game::kHotelTv) return group_;
+        if ((registeredTv || MovieSwap::playsMovie(tv.entity)) && tv.model != game::kSafehouseTv && tv.model != game::kHotelTv) return group_;
         if (shaders.size() <= game::kScreenShader) return false;
         shader_ = shaders[game::kScreenShader];
         const uintptr_t data = shader_ ? game::pointerAt(shader_ + 0x10) : 0;

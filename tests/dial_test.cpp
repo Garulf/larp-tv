@@ -1,3 +1,4 @@
+#include "../src/tv_actions.h"
 #include "../src/dial.h"
 #include <algorithm>
 #include <cstdio>
@@ -45,7 +46,23 @@ static void channelsChangeWithTheListAndTheCast() {
     CHECK(lineup.update(channels, "", false)->size() == 1);
 }
 
+static void nativeButtonsBelongToTheirPrompt() {
+    using namespace remote;
+    const Actions actions{17, 18, 19, 20};
+    CHECK(actions.used(17, kWatchOption, 0) == Action::Watch);
+    CHECK(actions.used(18, kPowerOption, 0) == Action::Power);
+    CHECK(actions.used(19, kVolumeOption, 1) == Action::Quieter);
+    CHECK(actions.used(19, kVolumeOption, -1) == Action::Louder);
+    CHECK(actions.used(20, kChannelsOption, 1) == Action::Next);
+    CHECK(actions.used(20, kChannelsOption, -1) == Action::Previous);
+    CHECK(actions.used(42, kChannelsOption, 1) == Action::None);
+    CHECK(actions.used(20, kPowerOption, 1) == Action::None);
+    CHECK(Actions{}.used(0, kPowerOption, 0) == Action::None);
+    CHECK(Actions{}.used(18, kPowerOption, 1) == Action::None);
+}
+
 int main() {
+    nativeButtonsBelongToTheirPrompt();
     channelsChangeWithTheListAndTheCast();
     Lineup lineup;
     CHECK(lineup.stepFrom("", 1).empty());
