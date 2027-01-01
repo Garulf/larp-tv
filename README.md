@@ -46,6 +46,8 @@ This copies `larp-tv.asi` into `mods` and starts the helper as the user service 
 
 Switch a TV on as usual and change channels. After the game's last channel come your Plex channels, then the game's first channel again. The prompt shows the name of the channel, the volume buttons work, and turning the TV off turns them off. While a video is cast to the TV, the prompt says "YouTube", and changing channel ends the cast.
 
+For a TV without its own remote, face the screen on foot with your weapon put away. Hold the game's focus control (LT or right mouse by default) and use the TV prompts. This also works on TVs you place yourself. Turn On starts your first Plex channel. Add one in the TV menu if your list is empty.
+
 ### With the phone
 
 Open the phone and choose YouTube, the tile with the red TV. The app has the YouTube channels of your list. Choose a channel to see what is live and its latest videos, 24 in all, and choose one to cast it to the TV nearest to you, up to 10 m away. The app works like the phone's own ones: the same keys move, select and go back.

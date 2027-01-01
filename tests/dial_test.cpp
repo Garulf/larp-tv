@@ -1,3 +1,4 @@
+#include "../src/tv_actions.h"
 #include "../src/dial.h"
 #include <algorithm>
 #include <cstdio>
@@ -45,8 +46,35 @@ static void channelsChangeWithTheListAndTheCast() {
     CHECK(lineup.update(channels, "", false)->size() == 1);
 }
 
+static void nativeButtonsBelongToTheirPrompt() {
+    using namespace remote;
+    const Actions actions{17, 18, 19, 20};
+    CHECK(actions.used(17, kWatchOption, 0) == Action::Watch);
+    CHECK(actions.used(18, kPowerOption, 0) == Action::Power);
+    CHECK(actions.used(19, kVolumeOption, 1) == Action::Quieter);
+    CHECK(actions.used(19, kVolumeOption, -1) == Action::Louder);
+    CHECK(actions.used(20, kChannelsOption, 1) == Action::Next);
+    CHECK(actions.used(20, kChannelsOption, -1) == Action::Previous);
+    CHECK(actions.used(42, kChannelsOption, 1) == Action::None);
+    CHECK(actions.used(20, kPowerOption, 1) == Action::None);
+    CHECK(Actions{}.used(0, kPowerOption, 0) == Action::None);
+    CHECK(Actions{}.used(18, kPowerOption, 1) == Action::None);
+}
+
 int main() {
+    nativeButtonsBelongToTheirPrompt();
     channelsChangeWithTheListAndTheCast();
+    Lineup lineup;
+    CHECK(lineup.stepFrom("", 1).empty());
+    lineup.update(Lineup::Channels{{"plex A", "A"}, {"youtube", "B"}, {"plex C", "C"}}, "", false);
+    CHECK(lineup.stepFrom("", 1) == "plex A");
+    CHECK(lineup.stepFrom("youtube", -1) == "plex C");
+    CHECK(lineup.stepFrom("plex A", -1) == "plex C");
+    CHECK(lineup.stepFrom("plex C", 1) == "plex A");
+    CHECK(lineup.stepFrom("plex A", 1) == "plex C");
+    CHECK(lineup.stepFrom("plex C", -1) == "plex A");
+    lineup.update(Lineup::Channels{}, "youtube", true);
+    CHECK(lineup.tv().empty());
     CHECK(Tv{2}.presses(">>>>>>>") == "bc01abc");
     CHECK(Tv{2}.presses("<<<<<<") == "10cba1");
     CHECK(Tv{1}.presses("<><><<") == "0a0a0c");

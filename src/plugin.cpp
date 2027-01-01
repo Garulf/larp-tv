@@ -15,6 +15,7 @@
 #include "screen.h"
 #include "spinner.h"
 #include "stations.h"
+#include "tv_focus.h"
 #include "voice.h"
 #include "wild.h"
 
@@ -69,6 +70,7 @@ public:
         obeyRemote();
         usePhone();
         obeyApp();
+        useTvRemote(player);
         lookAfterWildTvs();
         if (watching()) watch();
         if (menu_.isOpen()) {
@@ -82,6 +84,7 @@ public:
 
     // While the game is paused or loading, no key counts.
     void rest() {
+        focus_.close();
         pressed.clear();
         keyboard_.take();
         if (!menu_.isOpen()) giveInputBack();
@@ -98,6 +101,7 @@ public:
 
     // Puts the game back as it was, without waiting: ViceHook is about to unload the plugin.
     void leave() {
+        focus_.leave();
         if (watching()) turnOff();
         placed_.takeAll();
     }
@@ -120,7 +124,7 @@ private:
 
     MenuModel model() const {
         std::string status = link_.connected() ? link_.status() : "The TV helper is not running";
-        return {ticks::only(true, lineup_.all()), url_, std::move(status), tvNear_, tvNear_ && placed_.isOneOfOurs(tv_.position), volume_, brightness_};
+        return {lineup_.tv(), url_, std::move(status), tvNear_, tvNear_ && placed_.isOneOfOurs(tv_.position), volume_, brightness_};
     }
 
     // In a vehicle these buttons are the radio's.
@@ -227,6 +231,36 @@ private:
         placed_.remove(at);
         tvNear_ = false;
         link_.setStatus("");
+    }
+
+    void useTvRemote(const Vector3& player) {
+        using remote::Action;
+        if (!focus_.focused(player, menu_.isOpen() || owner_)) return;
+        const auto at = focus_.position();
+        const bool here = watching() && isSame(at);
+        const auto action = remote::theRemote.pressed();
+        if (action == Action::Watch && focus_.closeUp()) return focus_.close();
+        if (action == Action::Watch && here) focus_.watch(tv_, player);
+        if (action == Action::Power && here) {
+            leaveToPlayer();
+            turnOff();
+        } else if (action == Action::Louder || action == Action::Quieter) {
+            if (here) setVolume(volume_ + (action == Action::Louder ? 5 : -5));
+        } else if (action == Action::Power || action == Action::Next || action == Action::Previous) {
+            const auto url = lineup_.stepFrom(here ? url_ : "", action == Action::Previous ? -1 : 1);
+            if (!url.empty() && link_.connected()) {
+                if (!here) {
+                    game::Object screen;
+                    if (!world::nearestTv(at, kSameTv, screen) && !world::movieAt(at, kSameTv, screen)) return focus_.close();
+                    if (watching()) turnOff();
+                    tv_ = screen;
+                    tvNear_ = true;
+                }
+                tuneHere(url);
+            }
+        }
+        const bool playing = watching() && isSame(at);
+        focus_.show(playing, volume_, !playing ? "" : cast_.isOn() ? "YouTube" : nameOf(lineup_.all(), url_));
     }
 
     // The game's own remote was used on a TV of the game's.
@@ -615,6 +649,7 @@ private:
     Link link_;
     dial::Lineup lineup_;
     PlacedTvs placed_;
+    remote::TvFocus focus_;
     Picture picture_{ticks::kWidth, ticks::kHeight, image::Float16};  // see glow.h
     Screen screen_;
     Menu menu_;
@@ -664,6 +699,7 @@ static void onUnload() {
 
 static void scriptMain() {
     if (!game::buildIsKnown()) return;
+    remote::TvFocus::install();
     for (int steady = 0; steady < 16; steady = world::isPlaying() ? steady + 1 : 0) scriptWait(500);
     television = std::make_unique<Television>();
     television->install();

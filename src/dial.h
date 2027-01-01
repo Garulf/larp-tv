@@ -1,6 +1,7 @@
 // Where a press of the game's own channel buttons leads. Our channels come after the game's last one, and then its first one again.
 #pragma once
 #include <algorithm>
+#include <iterator>
 #include <optional>
 #include <utility>
 #include "ticks.h"
@@ -12,14 +13,25 @@ public:
     using Channels = std::vector<ticks::Channel>;
 
     const Channels& all() const { return all_; }
+    const Channels& tv() const { return tv_; }
+
+    std::string stepFrom(const std::string& current, int way) const {
+        if (tv_.empty()) return {};
+        auto at = std::ranges::find(tv_, current, &ticks::Channel::url);
+        if (way < 0) return at == tv_.begin() ? tv_.back().url : std::prev(at)->url;
+        return at == tv_.end() || ++at == tv_.end() ? tv_.front().url : at->url;
+    }
 
     // The remote also needs the current channel when it came from the phone or a TV the game switched on.
     std::optional<Channels> update(std::optional<Channels> received, const std::string& playing, bool casting) {
         if (!received && playing == playing_ && casting == casting_) return std::nullopt;
-        if (received) all_ = std::move(*received);
+        if (received) {
+            all_ = std::move(*received);
+            tv_ = ticks::only(true, all_);
+        }
         playing_ = playing;
         casting_ = casting;
-        auto channels = ticks::only(true, all_);
+        auto channels = tv_;
         if (!playing.empty() && std::ranges::find(channels, playing, &ticks::Channel::url) == channels.end()) {
             const auto found = std::ranges::find(all_, playing, &ticks::Channel::url);
             channels.push_back({playing, casting ? "YouTube" : found == all_.end() ? "" : found->name});
@@ -28,7 +40,7 @@ public:
     }
 
 private:
-    Channels all_;
+    Channels all_, tv_;
     std::string playing_;
     bool casting_ = false;
 };

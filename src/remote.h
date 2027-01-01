@@ -15,6 +15,7 @@
 #include "dial.h"
 #include "game.h"
 #include "ticks.h"
+#include "tv_actions.h"
 
 namespace remote {
 
@@ -25,7 +26,7 @@ struct NativeContext {
 };
 using Native = void (*)(NativeContext*);
 
-constexpr uint32_t kTvScript = 0x5B5EEFFE, kChannelsOption = 0xBA161076, kPowerOption = 0xE3F63A64, kTitleKind = 0x14253E66;
+constexpr uint32_t kTvScript = 0x5B5EEFFE, kTitleKind = 0x14253E66;
 constexpr uint64_t kSetTitle = 0x1932244C80CF42D2ull, kOptionExists = 0xBF3072E0CFFAE89Eull;
 constexpr uint32_t kScriptName = 0x445E0B0, kControlValue = 0x4517060;
 constexpr size_t kOptionId = 0x24, kOptionHandle = 0x248, kOptionCallbacks = 0x864;
@@ -40,6 +41,7 @@ struct Set {
 };
 
 class Remote {
+    friend class TvFocus;
 public:
     // False when the game's code is not as expected. The TV menu works without the remote.
     bool install(HMODULE module) {
@@ -77,6 +79,27 @@ public:
         std::lock_guard lock(mutex_);
         return std::exchange(asked_, std::nullopt);
     }
+    bool available() const { return installed_; }
+
+    void bind(Actions buttons) {
+        std::lock_guard lock(mutex_);
+        buttons_ = buttons;
+        action_ = Action::None;
+    }
+
+    Action pressed() {
+        std::lock_guard lock(mutex_);
+        return std::exchange(action_, Action::None);
+    }
+
+    static void label(int option, const std::string& name, const std::string& title) {
+        text_ = name.c_str();
+        call<void>(0xDA932CAEE92F54FBull, option, 0x1000ull);
+        text_ = title.c_str();
+        call<void>(kSetTitle, option, 0x1000ull, kTitleKind, 0);
+        text_ = nullptr;
+    }
+
     // Where the TVs are that were turned off since the last call.
     std::vector<Vector3> turnedOff() {
         std::unique_lock lock(mutex_);
@@ -172,6 +195,7 @@ private:
     static void onUsed(uint8_t* option) {
         const int handle = *reinterpret_cast<int*>(option + kOptionHandle);
         const uint32_t id = *reinterpret_cast<uint32_t*>(option + kOptionId);
+        if (handle && only_.usedButton(handle, id)) return theirUsed_(option);
         if (id == kPowerOption) poweredAt_ = GetTickCount64();
         if (id != kChannelsOption || only_.takes(handle, wayOf(handle))) return theirUsed_(option);
         auto& callbacks = *reinterpret_cast<uint32_t*>(option + kOptionCallbacks);
@@ -179,6 +203,16 @@ private:
         theirUsed_(option);
         callbacks = count;
     }
+    bool usedButton(int handle, uint32_t id) {
+        if (id != kWatchOption && id != kPowerOption && id != kVolumeOption && id != kChannelsOption) return false;
+        const int way = id == kVolumeOption || id == kChannelsOption ? wayOf(handle) : 0;
+        std::lock_guard lock(mutex_);
+        const auto action = buttons_.used(handle, id, way);
+        if (action == Action::None) return false;
+        action_ = action;
+        return true;
+    }
+
     // The option's control is the button for the next channel.
     static int wayOf(int handle) { return reinterpret_cast<float (*)(int)>(game::at(kControlValue))(handle) > 0 ? 1 : -1; }
 
@@ -258,6 +292,8 @@ private:
 
     mutable std::mutex mutex_;
     bool installed_ = false;
+    Actions buttons_;
+    Action action_ = Action::None;
     std::vector<ticks::Channel> channels_;
     std::vector<int> options_;  // the game's prompts for the TV, the newest last
     std::string shown_, theirTitle_ = "TV", lastTitle_;
