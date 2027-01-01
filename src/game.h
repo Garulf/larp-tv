@@ -105,6 +105,7 @@ struct Object {
     uint64_t model = 0;
     Vector3 position;
     float size[3] = {};
+    float middleZ = 0;
 };
 
 inline float distance(const Vector3& a, const Vector3& b) {
@@ -134,6 +135,7 @@ inline bool describe(uintptr_t entity, Object& out) {
         return false;
     out.entity = entity;
     out.position = unpack(packed);
+    out.middleZ = (low[2] + high[2]) * 0.5f;
     for (int i = 0; i < 3; ++i) out.size[i] = high[i] - low[i];
     return true;
 }

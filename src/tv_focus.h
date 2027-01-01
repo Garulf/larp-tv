@@ -66,7 +66,11 @@ public:
         }
         const auto index = PLAYER::GET_PLAYER_INDEX();
         Entity focus{};
-        const bool locked = PLAYER::GET_PLAYER_INTERACTION_TARGET_ENTITY(index, reinterpret_cast<Any>(&focus), FALSE, FALSE);
+        bool locked = PLAYER::GET_PLAYER_INTERACTION_TARGET_ENTITY(index, reinterpret_cast<Any>(&focus), FALSE, FALSE);
+        if (!locked && !target_.valid() && PAD::IS_CONTROL_PRESSED(0, kInteractLockOn) && PLAYER::_IS_PLAYER_FREE_FOCUSING(index)) {
+            focus = freeFocus(index, ped);
+            locked = focus.valid();
+        }
         if (locked && focus != target_) {
             close();
             const auto screen = std::ranges::find(screens_, focus, &Screen::tv);
@@ -84,14 +88,28 @@ public:
         return true;
     }
 
+    bool hasTarget() const { return target_.valid(); }
     Vector3 position() const { return at_; }
     bool closeUp() const { return camera_ != 0; }
 
+    bool screenAtTarget(game::Object& result) const {
+        if (!target_.valid() || !ENTITY::DOES_ENTITY_EXIST(target_)) return false;
+        // GET_ENTITY_MODEL returns the full model name here. The SDK's Hash drops its upper half.
+        const auto model = vh::invoke<uint64_t>(0x6DEF2C9A2589560Cull, target_);
+        for (const auto& object : game::objectsNear(at_, 0.2f)) {
+            if (object.model != model) continue;
+            result = object;
+            return true;
+        }
+        return false;
+    }
+
     void watch(const game::Object& tv, const Vector3& player) {
-        Vector3 back{}, middle = tv.position;
-        if (!game::read(tv.entity + 0x50, back)) return;
-        middle.z += tv.size[2] * 0.5f;
-        const Vector3 from = world::along(middle, back, -std::clamp(tv.size[2] * 1.6f, 0.8f, 3.0f));
+        Vector3 back{}, up{};
+        if (!game::read(tv.entity + 0x50, back) || !game::read(tv.entity + 0x60, up)) return;
+        const Vector3 middle = world::along(tv.position, up, tv.middleZ);
+        const float distance = std::max(tv.size[0] * 0.9f, tv.size[2] * 1.65f);
+        const Vector3 from = world::along(middle, back, -std::clamp(distance, 0.8f, 4.0f));
         camera_ = CAM::CREATE_CAMERA_WITH_PARAMS(0x19286a9, from, Vector3{}, 50.0f, TRUE, 2);
         if (!camera_) return;
         started_ = player;
@@ -125,6 +143,26 @@ public:
     }
 
 private:
+    Entity freeFocus(int index, Ped ped) {
+        const auto now = GetTickCount64();
+        if (now < nextRay_) return {};
+        nextRay_ = now + 100;
+        Entity aimed{};
+        if (PLAYER::GET_ENTITY_PLAYER_IS_FREE_AIMING_AT(index, reinterpret_cast<Any>(&aimed)) && aimed.valid()) return aimed;
+        const auto from = world::playersEye();
+        const auto to = world::along(from, world::playersLook(), kReach + 5);
+        VhRayHit hit{};
+        if (raycast(&from, &to, VH_RAY_ALL, ped, VH_RAY_GLASS_STOPS, &hit) != 1) return {};
+        if (hit.entity.valid()) return hit.entity;
+        // A map collision can have no script handle even when its screen has one.
+        for (const auto& screen : screens_) {
+            if (screen.enabled && ENTITY::DOES_ENTITY_EXIST(screen.tv) &&
+                game::distance(hit.pos, ENTITY::GET_ENTITY_COORDS(screen.tv, TRUE)) < 0.6f)
+                return screen.tv;
+        }
+        return {};
+    }
+
     static void enable(Screen& screen, bool enabled) {
         OBJECT::SET_OBJECT_TARGETTABLE(screen.tv, enabled);
         OBJECT::_SET_OBJECT_TARGETTABLE_FOCUS(screen.tv, enabled, enabled);
@@ -189,7 +227,7 @@ private:
     static inline std::mutex mutex_;
     static inline std::vector<Screen> pending_;
     std::vector<Screen> screens_;
-    uint64_t nextCheck_ = 0;
+    uint64_t nextCheck_ = 0, nextRay_ = 0;
     Entity target_{};
     Vector3 at_{}, started_{};
     int context_ = 0, prompt_ = 0, camera_ = 0, volume_ = 0;

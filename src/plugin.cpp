@@ -251,7 +251,7 @@ private:
             if (!url.empty() && link_.connected()) {
                 if (!here) {
                     game::Object screen;
-                    if (!world::nearestTv(at, kSameTv, screen) && !world::movieAt(at, kSameTv, screen)) return focus_.close();
+                    if (!focus_.screenAtTarget(screen)) return focus_.close();
                     if (watching()) turnOff();
                     tv_ = screen;
                     tvNear_ = true;
@@ -500,7 +500,7 @@ private:
         if (screen_.isAttached()) return true;
         if (!picture_.isMade() && !picture_.create()) return link_.setStatus("The game made no picture for the TV"), false;
         litAt_ = GetTickCount64();
-        if (screen_.attach(tv_)) return true;
+        if (screen_.attach(tv_, focus_.hasTarget() && isSame(focus_.position()))) return true;
         screen_.detach();
         return link_.setStatus("This TV can't be used"), false;
     }
